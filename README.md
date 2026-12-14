@@ -6,16 +6,15 @@ Built for **Burn The Chat** (OpenUI Buildathon — Renderer / Firestarter track)
 
 ---
 
-## Screenshots & Demo
+## Screenshots (Real macOS Loom Renders — `.untrusted` Sandbox)
 
-*Stage 2 Mac mini verification will populate light/dark PNG renders (via `loomc shot`) and the streaming demo GIF under `docs/shots/`.*
+All screenshots below were compiled from OpenUI Lang 1.0 and rendered headlessly on macOS via `loomc shot --trust untrusted --all` (`1440×1720` default & `880×1560` compact variants under [`docs/shots/`](docs/shots/)).
 
-<!-- TODO(Stage 2 Mac mini): populate light/dark PNG screenshots (`tokyo_weekend`, `metrics_dashboard`, `interactive_form`) and demo GIF under `docs/shots/`:
-- `docs/shots/demo.gif`
-- `docs/shots/tokyo_weekend-light.png` / `docs/shots/tokyo_weekend-dark.png`
-- `docs/shots/metrics_dashboard-light.png` / `docs/shots/metrics_dashboard-dark.png`
-- `docs/shots/interactive_form-light.png` / `docs/shots/interactive_form-dark.png`
--->
+| Demo | Light Mode | Dark Mode |
+| :--- | :---: | :---: |
+| **Tokyo Weekend**<br/>Cards, badges, Markdown, callout, accordion, slider & `@ToAssistant` | ![Tokyo Weekend Light](docs/shots/tokyo_weekend-default.png) | ![Tokyo Weekend Dark](docs/shots/tokyo_weekend-default-dark.png) |
+| **Metrics Dashboard**<br/>Native Loom `Chart` + range scrubber, legend pills, tabs, KPIs & progress | ![Metrics Dashboard Light](docs/shots/metrics_dashboard-default.png) | ![Metrics Dashboard Dark](docs/shots/metrics_dashboard-default-dark.png) |
+| **Interactive Form**<br/>Streaming-safe inputs, pill `Select`, `RadioGroup`, `Slider`, `Switch` & `@Reset` | ![Interactive Form Light](docs/shots/interactive_form-default.png) | ![Interactive Form Dark](docs/shots/interactive_form-default-dark.png) |
 
 ## Highlights
 
@@ -55,7 +54,7 @@ Host macOS App (preserves $state slots, focus & scroll across updates)
 | **Data & Charts** | 11 | `List`, `ListItem`, `BarChart`, `LineChart`, `AreaChart`, `PieChart`, `Metric`, `Progress`, `Sparkline`, `Chart` | `Table` (equal-width `VStack`/`HStack` grid) |
 | **Forms & Actions** | 14 | `Form`, `FormControl`, `Input`, `TextArea`, `Switch`, `Slider`, `Button`, `Buttons`, `SegmentedControl` | `Select` / `SelectItem` (interactive pill `Wrap`), `RadioGroup` (custom circle rows), `DatePicker` (text input + calendar icon), `Checkbox` (mapped to `Toggle`) |
 
-Charts (`BarChart`, `LineChart`, `AreaChart`, `PieChart`, `Sparkline`, `Chart`) compile directly to Loom's native GPU-accelerated `Chart(...)`, `ChartLegend(...)`, and `PieChart(...)` primitives. Actions support `@ToAssistant`, `@Set`, `@Reset`, `@Run`, and `@OpenUrl` (with `http`/`https`/`mailto` scheme allowlist).
+Charts (`BarChart`, `LineChart`, `AreaChart`, `PieChart`, `Sparkline`, `Chart`) compile directly to Loom's native GPU-accelerated `Chart(...)`, `ChartLegend(...)`, and `PieChart(...)` primitives. Actions support `@ToAssistant`, `@Set`, `@Reset`, and `@OpenUrl` (strict `http`/`https`/`mailto` scheme allowlist); `@Run` is intentionally blocked and surfaced as unsupported under `.untrusted` sandboxing.
 
 ## Quick Start (30 Seconds, Zero API Key)
 
@@ -63,7 +62,9 @@ Charts (`BarChart`, `LineChart`, `AreaChart`, `PieChart`, `Sparkline`, `Chart`) 
 - macOS 14+ (for `OpenUILoom`, `OpenUILoomDemo`, and `OpenUILoomUITests`; `OpenUILoomCore`, `openui-loom-cli`, and `OpenUILoomTests` are portable)
 - Swift Package Manager (Swift 6.4+ required by upstream `OpenUILang`)
 
-<!-- TODO(Stage 2 Mac mini): record exact verified macOS version, Xcode SDK version, and Swift toolchain output (`swift --version`). -->
+**Verified on Apple Silicon Mac mini:**
+- **Hardware / OS**: Apple M6 (`arm64`), macOS 27.0.1 (`26A434`)
+- **Swift Toolchain**: `swift-driver version: 1.168.6 Apple Swift version 6.4.2 (swiftlang-6.4.2.1.9 clang-2100.4.1.1)` (`arm64-apple-macosx27.0.0`)
 
 ### 1. Run the Native macOS Demo App (Offline Streaming Mode)
 
@@ -121,7 +122,27 @@ loomView.finishStream()
 
 ## Testing & Verification
 
-<!-- TODO(Stage 2 Mac mini): fill measured P50/P95 compile latency & test pass counts -->
+### Real Mac mini Verification Results
+
+| Check | Result | Details |
+| :--- | :---: | :--- |
+| `swift build` (Debug) | **PASS** | 0 errors, 0 first-party warnings |
+| `swift build -c release` (Release) | **PASS** | 0 errors, 0 warnings |
+| `swift test` | **40 / 40 PASS** | `OpenUILoomTests`: 36 passed (0 failed), including all 59 official OpenUI 1.0 conformance fixtures (58 exact matches + 1 documented upstream Swift `OpenUILang` Provenance deviation 18 on `actions/011-action-list-is-data`); `OpenUILoomUITests`: 4 passed (0 failed, real AppKit host focus protection, chart state refresh, SSE cancellation isolation, safe placeholder) |
+| `./scripts/verify-loomc.sh` | **PASS** | All 3 demos passed `loomc check --trust untrusted` (0 errors, 0 warnings), `loomc test --trust untrusted` (3/3 passed), and `loomc shot --trust untrusted --all` (15 light/dark/compact PNGs) |
+| First-party `unsafe` & secret audit | **PASS** | 0 explicit `unsafe` Swift constructs across `Sources/` and `Tests/`; 0 leaked keys/tokens |
+
+### Streaming Compile Latency (`bench-stream`)
+
+Measured on Apple M6 Mac mini (`chunkSize = 16 chars`, `trust = .untrusted`, `debounce = 0ms`, full parse + emit + `LoomCompiler.compile` per chunk):
+
+| Demo Script | Chunks / Frames | Components / Slots | Release P50 / P95 (`-c release`) | Debug P50 / P95 |
+| :--- | :---: | :---: | :---: | :---: |
+| `tokyo_weekend` | 162 / 160 | 30 / 4 | **0.14 ms / 0.26 ms** (avg 0.15 ms) | 1.91 ms / 3.29 ms (avg 1.87 ms) |
+| `metrics_dashboard` | 149 / 148 | 22 / 9 | **0.14 ms / 0.27 ms** (avg 0.14 ms) | 1.63 ms / 3.58 ms (avg 1.69 ms) |
+| `interactive_form` | 167 / 155 | 25 / 9 | **0.10 ms / 0.20 ms** (avg 0.11 ms) | 1.25 ms / 2.60 ms (avg 1.41 ms) |
+
+*(At 60 Hz, one frame budget is 16.67 ms; Release P95 compile latency is 0.20–0.27 ms — over 60× faster than a single frame.)*
 
 ### Test Suites
 

@@ -90,7 +90,7 @@ public final class OpenAIStreamClient {
     }
 
     /// Parses a single SSE line into `.chunk`, `.done`, or `.ignore`.
-    public static func parseSSELine(_ line: String) -> OpenAISSELineAction {
+    public nonisolated static func parseSSELine(_ line: String) -> OpenAISSELineAction {
         let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
         guard trimmed.hasPrefix("data:") else { return .ignore }
         let dataPart = String(trimmed.dropFirst(5)).trimmingCharacters(in: .whitespaces)
@@ -121,6 +121,7 @@ public final class OpenAIStreamClient {
 
         activeTask = Task { @MainActor [weak self] in
             var didComplete = false
+            @MainActor
             func finishOnce(_ error: Error?) {
                 guard !didComplete,
                       let self,
@@ -153,7 +154,7 @@ public final class OpenAIStreamClient {
 
                 let (bytes, response) = try await URLSession.shared.bytes(for: request)
                 if Task.isCancelled { return }
-                guard let self, self.activeGeneration == gen else { return }
+                guard self?.activeGeneration == gen else { return }
 
                 if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
                     var errBytes: [UInt8] = []
@@ -182,14 +183,22 @@ public final class OpenAIStreamClient {
                     )
                 }
 
-                let completedCleanly = try await Self.consumeSSELines(
-                    bytes.lines,
-                    isCurrentGeneration: { [weak self] in
-                        self?.activeGeneration == gen
-                    },
-                    onChunk: onChunk
-                )
-                guard completedCleanly else { return }
+                var receivedDone = false
+                for try await line in bytes.lines {
+                    if Task.isCancelled { return }
+                    guard self?.activeGeneration == gen else { return }
+                    switch Self.parseSSELine(line) {
+                    case .ignore:
+                        continue
+                    case .done:
+                        receivedDone = true
+                    case let .chunk(content):
+                        guard !Task.isCancelled, self?.activeGeneration == gen else { return }
+                        onChunk(content)
+                    }
+                    if receivedDone { break }
+                }
+                guard !Task.isCancelled, self?.activeGeneration == gen else { return }
                 finishOnce(nil)
             } catch {
                 guard !Task.isCancelled else { return }
@@ -212,6 +221,7 @@ public final class OpenAIStreamClient {
 
         activeTask = Task { @MainActor [weak self] in
             var didComplete = false
+            @MainActor
             func finishOnce(_ error: Error?) {
                 guard !didComplete,
                       let self,
@@ -225,14 +235,22 @@ public final class OpenAIStreamClient {
             }
 
             do {
-                let completedCleanly = try await Self.consumeSSELines(
-                    lines,
-                    isCurrentGeneration: { [weak self] in
-                        self?.activeGeneration == gen
-                    },
-                    onChunk: onChunk
-                )
-                guard completedCleanly else { return }
+                var receivedDone = false
+                for try await action in Self.parsedSSEActions(from: lines) {
+                    if Task.isCancelled { return }
+                    guard self?.activeGeneration == gen else { return }
+                    switch action {
+                    case .ignore:
+                        continue
+                    case .done:
+                        receivedDone = true
+                    case let .chunk(content):
+                        guard !Task.isCancelled, self?.activeGeneration == gen else { return }
+                        onChunk(content)
+                    }
+                    if receivedDone { break }
+                }
+                guard !Task.isCancelled, self?.activeGeneration == gen else { return }
                 finishOnce(nil)
             } catch {
                 guard !Task.isCancelled else { return }
@@ -241,28 +259,27 @@ public final class OpenAIStreamClient {
         }
     }
 
-    @MainActor
-    private static func consumeSSELines<Lines: AsyncSequence>(
-        _ lines: Lines,
-        isCurrentGeneration: @MainActor () -> Bool,
-        onChunk: @MainActor (String) -> Void
-    ) async throws -> Bool where Lines.Element == String {
-        var receivedDone = false
-        for try await line in lines {
-            if Task.isCancelled { return false }
-            guard isCurrentGeneration() else { return false }
-            switch parseSSELine(line) {
-            case .ignore:
-                continue
-            case .done:
-                receivedDone = true
-            case let .chunk(content):
-                guard !Task.isCancelled, isCurrentGeneration() else { return false }
-                onChunk(content)
+    private nonisolated static func parsedSSEActions<Lines: AsyncSequence & Sendable>(
+        from lines: Lines
+    ) -> AsyncThrowingStream<OpenAISSELineAction, Error> where Lines.Element == String {
+        AsyncThrowingStream { continuation in
+            let producer = Task {
+                do {
+                    for try await line in lines {
+                        if Task.isCancelled { break }
+                        let action = parseSSELine(line)
+                        continuation.yield(action)
+                        if action == .done { break }
+                    }
+                    continuation.finish()
+                } catch {
+                    continuation.finish(throwing: error)
+                }
             }
-            if receivedDone { break }
+            continuation.onTermination = { _ in
+                producer.cancel()
+            }
         }
-        return !Task.isCancelled && isCurrentGeneration()
     }
 }
 #endif

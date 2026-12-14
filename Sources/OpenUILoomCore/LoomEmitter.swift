@@ -116,8 +116,8 @@ public struct LoomEmitter {
 
         let source = lines.joined(separator: "\n") + "\n"
         let byteCount = source.utf8.count
-        if byteCount > policy.maxSourceBytes {
-            throw OpenUILoomError.emittedLoomExceedsByteLimit(actual: byteCount, limit: policy.maxSourceBytes)
+        if byteCount > policy.maxEmittedLoomBytes {
+            throw OpenUILoomError.emittedLoomExceedsByteLimit(actual: byteCount, limit: policy.maxEmittedLoomBytes)
         }
 
         return LoomEmission(
@@ -166,10 +166,10 @@ public struct LoomEmitter {
 
         mutating func chargeBytes(_ chunk: String) throws {
             emittedBytes += chunk.utf8.count
-            if emittedBytes > policy.maxSourceBytes {
+            if emittedBytes > policy.maxEmittedLoomBytes {
                 throw OpenUILoomError.emittedLoomExceedsByteLimit(
                     actual: emittedBytes,
-                    limit: policy.maxSourceBytes
+                    limit: policy.maxEmittedLoomBytes
                 )
             }
         }

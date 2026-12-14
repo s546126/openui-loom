@@ -198,8 +198,8 @@ public struct OpenUILoomCompiler {
         )
 
         let emittedLoomBytes = emission.loomSource.utf8.count
-        if emittedLoomBytes > policy.maxSourceBytes {
-            throw OpenUILoomError.emittedLoomExceedsByteLimit(actual: emittedLoomBytes, limit: policy.maxSourceBytes)
+        if emittedLoomBytes > policy.maxEmittedLoomBytes {
+            throw OpenUILoomError.emittedLoomExceedsByteLimit(actual: emittedLoomBytes, limit: policy.maxEmittedLoomBytes)
         }
 
         var openUIErrors: [OpenUIError] = []
@@ -266,8 +266,8 @@ public struct OpenUILoomCompiler {
     /// Directly compiles raw `.loom` source under this compiler's sandbox policy (used for security tests).
     public func compileRawLoom(_ loomSource: String) throws -> Document {
         let bytes = loomSource.utf8.count
-        if bytes > policy.maxSourceBytes {
-            throw OpenUILoomError.emittedLoomExceedsByteLimit(actual: bytes, limit: policy.maxSourceBytes)
+        if bytes > policy.maxEmittedLoomBytes {
+            throw OpenUILoomError.emittedLoomExceedsByteLimit(actual: bytes, limit: policy.maxEmittedLoomBytes)
         }
         do {
             return try LoomCompiler.compile(loomSource, trust: policy.trust)

@@ -13,8 +13,10 @@ public struct OpenUILoomSandboxPolicy: Sendable, Equatable {
     /// Loom trust level. Strictly pinned to `.untrusted` for all AI-generated UI.
     public var trust: LoomTrust { .untrusted }
 
-    /// Maximum UTF-8 byte length accepted for OpenUI source and emitted `.loom` source.
+    /// Maximum UTF-8 byte length accepted for raw OpenUI Lang source.
     public let maxSourceBytes: Int
+    /// Maximum UTF-8 byte length accepted for emitted `.loom` source.
+    public let maxEmittedLoomBytes: Int
     /// Maximum number of OpenUI component nodes permitted in a single evaluated tree.
     public let maxComponentNodes: Int
     /// Maximum component nesting depth permitted during emission.
@@ -41,6 +43,7 @@ public struct OpenUILoomSandboxPolicy: Sendable, Equatable {
 
     public init(
         maxSourceBytes: Int = 256 * 1024,
+        maxEmittedLoomBytes: Int = 256 * 1024,
         maxComponentNodes: Int = 2_000,
         maxNestingDepth: Int = 24,
         maxStateSlots: Int = 128,
@@ -52,6 +55,7 @@ public struct OpenUILoomSandboxPolicy: Sendable, Equatable {
         maxActionSteps: Int = 32
     ) {
         self.maxSourceBytes = max(1, min(maxSourceBytes, LoomRuntimeLimits.sourceBytes))
+        self.maxEmittedLoomBytes = max(1, min(maxEmittedLoomBytes, LoomRuntimeLimits.sourceBytes))
         self.maxComponentNodes = max(1, min(maxComponentNodes, LoomRuntimeLimits.elements))
         self.maxNestingDepth = max(1, min(maxNestingDepth, 32))
         self.maxStateSlots = max(1, min(maxStateSlots, 512))

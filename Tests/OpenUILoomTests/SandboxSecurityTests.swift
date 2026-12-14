@@ -260,6 +260,17 @@ final class SandboxSecurityTests: XCTestCase {
             }
         }
 
+        // Emitted .loom byte limit is independently enforced during lowering and raw compile.
+        let tightEmittedCompiler = OpenUILoomCompiler(
+            policy: OpenUILoomSandboxPolicy(maxSourceBytes: 1024, maxEmittedLoomBytes: 64)
+        )
+        XCTAssertThrowsError(try tightEmittedCompiler.compile(initialChunk)) { error in
+            guard case .emittedLoomExceedsByteLimit = error as? OpenUILoomError else {
+                XCTFail("Expected emittedLoomExceedsByteLimit, got \(error)")
+                return
+            }
+        }
+
         // Emitter structural limits: maxChartSeries, maxTableCells, maxSelectOptions.
         let chartCompiler = OpenUILoomCompiler(policy: OpenUILoomSandboxPolicy(maxChartSeries: 2))
         let fiveSeriesChart = """
