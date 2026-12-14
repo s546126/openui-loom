@@ -29,6 +29,7 @@ final class DemoWindowController: NSWindowController {
     private var actionLog: [String] = []
     private var lastLoomSource: String = ""
     private var openAIClient: OpenAIStreamClient?
+    private var liveStreamGeneration: UInt64 = 0
 
     private let speeds: [(label: String, interval: TimeInterval, chunkSize: Int)] = [
         ("0.5x", 0.070, 12),
@@ -210,19 +211,61 @@ final class DemoWindowController: NSWindowController {
         ])
     }
 
+    private static func isSensitiveKey(_ key: String) -> Bool {
+        let lowered = key.lowercased()
+        return lowered.contains("password")
+            || lowered.contains("secret")
+            || lowered.contains("token")
+    }
+
+    private static func redactDictionary(_ values: [String: String]) -> [String: String] {
+        var redacted: [String: String] = [:]
+        redacted.reserveCapacity(values.count)
+        for (key, value) in values {
+            redacted[key] = isSensitiveKey(key) ? "[REDACTED]" : value
+        }
+        return redacted
+    }
+
+    private static func redactedSummary(for action: OpenUILoomAction) -> String {
+        let sanitized: OpenUILoomAction
+        switch action {
+        case let .toAssistant(message, context, formValues):
+            sanitized = .toAssistant(
+                message: message,
+                context: redactDictionary(context),
+                formValues: redactDictionary(formValues)
+            )
+        case let .setState(name, value):
+            sanitized = .setState(
+                name: name,
+                value: isSensitiveKey(name) ? "[REDACTED]" : value
+            )
+        case let .custom(name, payload):
+            sanitized = .custom(
+                name: name,
+                payload: redactDictionary(payload)
+            )
+        case .openURL, .resetState, .run, .unsupported:
+            sanitized = action
+        }
+        return sanitized.summary
+    }
+
     private func wireCallbacks() {
         openUILoomView.onAction = { [weak self] action in
             guard let self else { return }
             let timestamp = ISO8601DateFormatter().string(from: Date())
-            self.actionLog.append("[\(timestamp)] \(action.summary)")
-            if case let .openURL(urlString) = action, let url = URL(string: urlString),
-               url.scheme == "https" || url.scheme == "http" {
+            let safeSummary = Self.redactedSummary(for: action)
+            self.actionLog.append("[\(timestamp)] \(safeSummary)")
+            if case let .openURL(urlString) = action,
+               let url = OpenUILoomURLPolicy.validatedURL(urlString) {
                 NSWorkspace.shared.open(url)
             }
             if self.inspectorTabs.selectedSegment == 2 {
                 self.refreshInspector()
             } else {
-                self.telemetryLabel.stringValue = "Action -> \(action.summary)"
+                self.telemetryLabel.stringValue = "Action -> \(safeSummary)"
             }
         }
 
@@ -309,6 +352,9 @@ final class DemoWindowController: NSWindowController {
         let prompt = promptField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !prompt.isEmpty else { return }
 
+        liveStreamGeneration &+= 1
+        let gen = liveStreamGeneration
+
         openUILoomView.reset()
         let client = OpenAIStreamClient(config: config)
         self.openAIClient = client
@@ -316,10 +362,11 @@ final class DemoWindowController: NSWindowController {
         client.stream(
             userPrompt: prompt,
             onChunk: { [weak self] chunk in
-                self?.openUILoomView.push(chunk: chunk)
+                guard let self, self.liveStreamGeneration == gen else { return }
+                self.openUILoomView.push(chunk: chunk)
             },
             onComplete: { [weak self] error in
-                guard let self else { return }
+                guard let self, self.liveStreamGeneration == gen else { return }
                 self.openUILoomView.finishStream()
                 if let error {
                     self.telemetryLabel.stringValue = "LLM Stream Error: \(error.localizedDescription)"
@@ -379,6 +426,7 @@ final class DemoWindowController: NSWindowController {
     }
 
     private func stopPlayback() {
+        liveStreamGeneration &+= 1
         streamTimer?.invalidate()
         streamTimer = nil
         openAIClient?.cancel()

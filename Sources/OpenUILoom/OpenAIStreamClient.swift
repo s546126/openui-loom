@@ -8,15 +8,18 @@ import OpenUILoomCore
 /// - `OPENAI_BASE_URL` (default: `https://api.openai.com/v1`)
 /// - `OPENAI_API_KEY` (required for live model streaming)
 /// - `OPENAI_MODEL` (default: `gpt-4o-mini`)
-public struct OpenAIStreamConfig: Sendable {
+/// - `OPENAI_MAX_TOKENS` (default: `4096`)
+public struct OpenAIStreamConfig: Sendable, Equatable {
     public let baseURL: String
     public let apiKey: String
     public let model: String
+    public let maxTokens: Int
 
-    public init(baseURL: String, apiKey: String, model: String) {
+    public init(baseURL: String, apiKey: String, model: String, maxTokens: Int = 4096) {
         self.baseURL = baseURL
         self.apiKey = apiKey
         self.model = model
+        self.maxTokens = max(1, maxTokens)
     }
 
     public static func fromEnvironment(_ env: [String: String] = ProcessInfo.processInfo.environment) -> OpenAIStreamConfig? {
@@ -26,27 +29,81 @@ public struct OpenAIStreamConfig: Sendable {
         }
         let base = env["OPENAI_BASE_URL"]?.trimmingCharacters(in: .whitespacesAndNewlines)
         let model = env["OPENAI_MODEL"]?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let maxTokens = env["OPENAI_MAX_TOKENS"]
+            .flatMap { Int($0.trimmingCharacters(in: .whitespacesAndNewlines)) }
+            .map { max(1, $0) } ?? 4096
         return OpenAIStreamConfig(
             baseURL: (base?.isEmpty == false ? base! : "https://api.openai.com/v1"),
             apiKey: key,
-            model: (model?.isEmpty == false ? model! : "gpt-4o-mini")
+            model: (model?.isEmpty == false ? model! : "gpt-4o-mini"),
+            maxTokens: maxTokens
         )
     }
 }
 
+/// Parsed result of a single Server-Sent Events (SSE) line from a Chat Completions stream.
+public enum OpenAISSELineAction: Equatable, Sendable {
+    case ignore
+    case chunk(String)
+    case done
+}
+
 /// Lightweight, zero-dependency SSE client that streams OpenUI Lang 1.0 tokens from
 /// any OpenAI-compatible `/chat/completions` endpoint directly into `OpenUILoomView`.
+@MainActor
 public final class OpenAIStreamClient {
     public let config: OpenAIStreamConfig
     private var activeTask: Task<Void, Never>?
+    private var activeGeneration: UInt64 = 0
+
+    /// Monotonically increasing request generation counter (useful for diagnostics and tests).
+    public var currentGeneration: UInt64 {
+        activeGeneration
+    }
 
     public init(config: OpenAIStreamConfig) {
         self.config = config
     }
 
     public func cancel() {
+        activeGeneration &+= 1
         activeTask?.cancel()
         activeTask = nil
+    }
+
+    /// Builds the JSON dictionary sent to `/chat/completions`.
+    public static func buildRequestPayload(
+        config: OpenAIStreamConfig,
+        userPrompt: String,
+        systemPrompt: String
+    ) -> [String: Any] {
+        [
+            "model": config.model,
+            "stream": true,
+            "temperature": 0.2,
+            "max_tokens": config.maxTokens,
+            "messages": [
+                ["role": "system", "content": systemPrompt],
+                ["role": "user", "content": userPrompt],
+            ],
+        ]
+    }
+
+    /// Parses a single SSE line into `.chunk`, `.done`, or `.ignore`.
+    public static func parseSSELine(_ line: String) -> OpenAISSELineAction {
+        let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.hasPrefix("data:") else { return .ignore }
+        let dataPart = String(trimmed.dropFirst(5)).trimmingCharacters(in: .whitespaces)
+        if dataPart == "[DONE]" { return .done }
+        guard let jsonData = dataPart.data(using: .utf8),
+              let obj = try? JSONSerialization.jsonObject(with: jsonData) as? [String: Any],
+              let choices = obj["choices"] as? [[String: Any]],
+              let delta = choices.first?["delta"] as? [String: Any],
+              let content = delta["content"] as? String,
+              !content.isEmpty else {
+            return .ignore
+        }
+        return .chunk(content)
     }
 
     /// Starts streaming an OpenUI Lang 1.0 response for `userPrompt`.
@@ -56,9 +113,26 @@ public final class OpenAIStreamClient {
         onChunk: @escaping @MainActor (String) -> Void,
         onComplete: @escaping @MainActor (Error?) -> Void
     ) {
-        cancel()
+        activeTask?.cancel()
+        activeTask = nil
+        activeGeneration &+= 1
+        let gen = activeGeneration
         let config = self.config
-        activeTask = Task {
+
+        activeTask = Task { @MainActor [weak self] in
+            var didComplete = false
+            func finishOnce(_ error: Error?) {
+                guard !didComplete,
+                      let self,
+                      !Task.isCancelled,
+                      self.activeGeneration == gen else {
+                    return
+                }
+                didComplete = true
+                self.activeTask = nil
+                onComplete(error)
+            }
+
             do {
                 let normalizedBase = config.baseURL.hasSuffix("/") ? String(config.baseURL.dropLast()) : config.baseURL
                 guard let url = URL(string: "\(normalizedBase)/chat/completions") else {
@@ -70,49 +144,125 @@ public final class OpenAIStreamClient {
                 request.setValue("application/json", forHTTPHeaderField: "Content-Type")
                 request.setValue("Bearer \(config.apiKey)", forHTTPHeaderField: "Authorization")
 
-                let payload: [String: Any] = [
-                    "model": config.model,
-                    "stream": true,
-                    "temperature": 0.2,
-                    "messages": [
-                        ["role": "system", "content": systemPrompt],
-                        ["role": "user", "content": userPrompt],
-                    ],
-                ]
+                let payload = Self.buildRequestPayload(
+                    config: config,
+                    userPrompt: userPrompt,
+                    systemPrompt: systemPrompt
+                )
                 request.httpBody = try JSONSerialization.data(withJSONObject: payload)
 
                 let (bytes, response) = try await URLSession.shared.bytes(for: request)
+                if Task.isCancelled { return }
+                guard let self, self.activeGeneration == gen else { return }
+
                 if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
+                    var errBytes: [UInt8] = []
+                    errBytes.reserveCapacity(512)
+                    do {
+                        for try await b in bytes {
+                            if Task.isCancelled { return }
+                            errBytes.append(b)
+                            if errBytes.count >= 2048 { break }
+                        }
+                    } catch {
+                        if Task.isCancelled { return }
+                    }
+                    let bodySnippet = String(decoding: errBytes, as: UTF8.self)
+                        .trimmingCharacters(in: .whitespacesAndNewlines)
+                    let description: String
+                    if bodySnippet.isEmpty {
+                        description = "HTTP \(http.statusCode) from \(url.absoluteString)"
+                    } else {
+                        description = "HTTP \(http.statusCode) from \(url.absoluteString): \(bodySnippet)"
+                    }
                     throw NSError(
                         domain: "OpenAIStreamClient",
                         code: http.statusCode,
-                        userInfo: [NSLocalizedDescriptionKey: "HTTP \(http.statusCode) from \(url.absoluteString)"]
+                        userInfo: [NSLocalizedDescriptionKey: description]
                     )
                 }
 
-                for try await line in bytes.lines {
-                    if Task.isCancelled { break }
-                    let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
-                    guard trimmed.hasPrefix("data:") else { continue }
-                    let dataPart = String(trimmed.dropFirst(5)).trimmingCharacters(in: .whitespaces)
-                    if dataPart == "[DONE]" { break }
-                    guard let jsonData = dataPart.data(using: .utf8),
-                          let obj = try? JSONSerialization.jsonObject(with: jsonData) as? [String: Any],
-                          let choices = obj["choices"] as? [[String: Any]],
-                          let delta = choices.first?["delta"] as? [String: Any],
-                          let content = delta["content"] as? String,
-                          !content.isEmpty else {
-                        continue
-                    }
-                    await onChunk(content)
-                }
-                await onComplete(nil)
+                let completedCleanly = try await Self.consumeSSELines(
+                    bytes.lines,
+                    isCurrentGeneration: { [weak self] in
+                        self?.activeGeneration == gen
+                    },
+                    onChunk: onChunk
+                )
+                guard completedCleanly else { return }
+                finishOnce(nil)
             } catch {
-                if !Task.isCancelled {
-                    await onComplete(error)
-                }
+                guard !Task.isCancelled else { return }
+                finishOnce(error)
             }
         }
+    }
+
+    /// Streams pre-supplied SSE lines through the exact same generation-guarded SSE pipeline
+    /// without performing network I/O (for deterministic cancellation and race testing).
+    public func stream<Lines: AsyncSequence & Sendable>(
+        lines: Lines,
+        onChunk: @escaping @MainActor (String) -> Void,
+        onComplete: @escaping @MainActor (Error?) -> Void
+    ) where Lines.Element == String {
+        activeTask?.cancel()
+        activeTask = nil
+        activeGeneration &+= 1
+        let gen = activeGeneration
+
+        activeTask = Task { @MainActor [weak self] in
+            var didComplete = false
+            func finishOnce(_ error: Error?) {
+                guard !didComplete,
+                      let self,
+                      !Task.isCancelled,
+                      self.activeGeneration == gen else {
+                    return
+                }
+                didComplete = true
+                self.activeTask = nil
+                onComplete(error)
+            }
+
+            do {
+                let completedCleanly = try await Self.consumeSSELines(
+                    lines,
+                    isCurrentGeneration: { [weak self] in
+                        self?.activeGeneration == gen
+                    },
+                    onChunk: onChunk
+                )
+                guard completedCleanly else { return }
+                finishOnce(nil)
+            } catch {
+                guard !Task.isCancelled else { return }
+                finishOnce(error)
+            }
+        }
+    }
+
+    @MainActor
+    private static func consumeSSELines<Lines: AsyncSequence>(
+        _ lines: Lines,
+        isCurrentGeneration: @MainActor () -> Bool,
+        onChunk: @MainActor (String) -> Void
+    ) async throws -> Bool where Lines.Element == String {
+        var receivedDone = false
+        for try await line in lines {
+            if Task.isCancelled { return false }
+            guard isCurrentGeneration() else { return false }
+            switch parseSSELine(line) {
+            case .ignore:
+                continue
+            case .done:
+                receivedDone = true
+            case let .chunk(content):
+                guard !Task.isCancelled, isCurrentGeneration() else { return false }
+                onChunk(content)
+            }
+            if receivedDone { break }
+        }
+        return !Task.isCancelled && isCurrentGeneration()
     }
 }
 #endif
