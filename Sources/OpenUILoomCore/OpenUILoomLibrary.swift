@@ -50,6 +50,11 @@ public enum OpenUILoomLibrary {
     - Forms & Actions: Form(name, children), FormControl(label, control, hint?), Input(value, placeholder?, type?, name?), TextArea(value, placeholder?, rows?, name?), Select(value, items, placeholder?, name?), SelectItem(value, label), Checkbox(value, label, name?), Switch(value, label, name?), Slider(value, min?, max?, step?, label?, name?), RadioGroup(value, options, label?, name?), DatePicker(value, label?, name?), SegmentedControl(value, options), Button(label, action?, variant?), Buttons(items)
     """
 
+    /// Reusable JSON fragment listing `$ref` objects for all 49 supported components.
+    private static let allComponentRefsJSON: String = supportedComponentNames
+        .map { "{ \"$ref\": \"#/$defs/\($0)\" }" }
+        .joined(separator: ", ")
+
     /// Full OpenUI Lang 1.0 LibrarySpec JSON consumed by `OpenUILang.Library(json:)`.
     public static let specJSON: String = """
     {
@@ -125,7 +130,7 @@ public enum OpenUILoomLibrary {
           "Stack": {
             "type": "object",
             "properties": {
-              "children": { "type": "array" },
+              "children": { "type": "array", "items": { "anyOf": [\(allComponentRefsJSON)] } },
               "direction": { "type": "string" },
               "gap": { "type": "number" },
               "padding": { "type": "number" },
@@ -136,7 +141,7 @@ public enum OpenUILoomLibrary {
           "Row": {
             "type": "object",
             "properties": {
-              "children": { "type": "array" },
+              "children": { "type": "array", "items": { "anyOf": [\(allComponentRefsJSON)] } },
               "gap": { "type": "number" },
               "align": { "type": "string" },
               "wrap": { "type": "boolean" }
@@ -146,7 +151,7 @@ public enum OpenUILoomLibrary {
           "Col": {
             "type": "object",
             "properties": {
-              "children": { "type": "array" },
+              "children": { "type": "array", "items": { "anyOf": [\(allComponentRefsJSON)] } },
               "gap": { "type": "number" },
               "align": { "type": "string" }
             },
@@ -155,7 +160,7 @@ public enum OpenUILoomLibrary {
           "Column": {
             "type": "object",
             "properties": {
-              "children": { "type": "array" },
+              "children": { "type": "array", "items": { "anyOf": [\(allComponentRefsJSON)] } },
               "gap": { "type": "number" },
               "align": { "type": "string" }
             },
@@ -164,7 +169,7 @@ public enum OpenUILoomLibrary {
           "Grid": {
             "type": "object",
             "properties": {
-              "children": { "type": "array" },
+              "children": { "type": "array", "items": { "anyOf": [\(allComponentRefsJSON)] } },
               "columns": { "type": "number" },
               "gap": { "type": "number" }
             },
@@ -174,7 +179,7 @@ public enum OpenUILoomLibrary {
             "type": "object",
             "properties": {
               "title": { "type": "string" },
-              "children": { "type": "array" },
+              "children": { "type": "array", "items": { "anyOf": [\(allComponentRefsJSON)] } },
               "subtitle": { "type": "string" },
               "tone": { "type": "string" }
             },
@@ -183,7 +188,7 @@ public enum OpenUILoomLibrary {
           "Tabs": {
             "type": "object",
             "properties": {
-              "items": { "type": "array" },
+              "items": { "type": "array", "items": { "$ref": "#/$defs/TabItem" } },
               "activeIndex": { "type": "number" }
             },
             "required": ["items"]
@@ -192,14 +197,14 @@ public enum OpenUILoomLibrary {
             "type": "object",
             "properties": {
               "label": { "type": "string" },
-              "children": { "type": "array" }
+              "children": { "type": "array", "items": { "anyOf": [\(allComponentRefsJSON)] } }
             },
             "required": ["label", "children"]
           },
           "Accordion": {
             "type": "object",
             "properties": {
-              "items": { "type": "array" }
+              "items": { "type": "array", "items": { "$ref": "#/$defs/AccordionItem" } }
             },
             "required": ["items"]
           },
@@ -207,7 +212,7 @@ public enum OpenUILoomLibrary {
             "type": "object",
             "properties": {
               "title": { "type": "string" },
-              "children": { "type": "array" },
+              "children": { "type": "array", "items": { "anyOf": [\(allComponentRefsJSON)] } },
               "expanded": { "type": "boolean" }
             },
             "required": ["title", "children"]
@@ -330,8 +335,8 @@ public enum OpenUILoomLibrary {
           "Table": {
             "type": "object",
             "properties": {
-              "headers": { "type": "array" },
-              "rows": { "type": "array" },
+              "headers": { "type": "array", "items": { "type": "string" } },
+              "rows": { "type": "array", "items": { "anyOf": [{ "type": "array" }, { "type": "string" }, { "type": "number" }] } },
               "caption": { "type": "string" }
             },
             "required": ["headers"]
@@ -339,7 +344,7 @@ public enum OpenUILoomLibrary {
           "List": {
             "type": "object",
             "properties": {
-              "items": { "type": "array" },
+              "items": { "type": "array", "items": { "anyOf": [\(allComponentRefsJSON), { "type": "string" }, { "type": "number" }, { "type": "object" }] } },
               "ordered": { "type": "boolean" }
             },
             "required": ["items"]
@@ -358,8 +363,8 @@ public enum OpenUILoomLibrary {
             "type": "object",
             "properties": {
               "title": { "type": "string" },
-              "labels": { "type": "array" },
-              "series": { "type": "array" },
+              "labels": { "type": "array", "items": { "anyOf": [{ "type": "string" }, { "type": "number" }] } },
+              "series": { "type": "array", "items": { "type": "object" } },
               "stacked": { "type": "boolean" }
             },
             "required": ["title"]
@@ -368,8 +373,8 @@ public enum OpenUILoomLibrary {
             "type": "object",
             "properties": {
               "title": { "type": "string" },
-              "labels": { "type": "array" },
-              "series": { "type": "array" },
+              "labels": { "type": "array", "items": { "anyOf": [{ "type": "string" }, { "type": "number" }] } },
+              "series": { "type": "array", "items": { "type": "object" } },
               "showPreview": { "type": "boolean" }
             },
             "required": ["title"]
@@ -378,8 +383,8 @@ public enum OpenUILoomLibrary {
             "type": "object",
             "properties": {
               "title": { "type": "string" },
-              "labels": { "type": "array" },
-              "series": { "type": "array" },
+              "labels": { "type": "array", "items": { "anyOf": [{ "type": "string" }, { "type": "number" }] } },
+              "series": { "type": "array", "items": { "type": "object" } },
               "stacked": { "type": "boolean" }
             },
             "required": ["title"]
@@ -388,7 +393,7 @@ public enum OpenUILoomLibrary {
             "type": "object",
             "properties": {
               "title": { "type": "string" },
-              "slices": { "type": "array" },
+              "slices": { "type": "array", "items": { "anyOf": [{ "type": "object" }, { "type": "number" }] } },
               "centerText": { "type": "string" }
             },
             "required": ["title"]
@@ -416,7 +421,7 @@ public enum OpenUILoomLibrary {
           "Sparkline": {
             "type": "object",
             "properties": {
-              "values": { "type": "array" },
+              "values": { "type": "array", "items": { "anyOf": [{ "type": "number" }, { "type": "null" }] } },
               "color": { "type": "string" },
               "label": { "type": "string" }
             },
@@ -427,8 +432,8 @@ public enum OpenUILoomLibrary {
             "properties": {
               "kind": { "type": "string" },
               "title": { "type": "string" },
-              "labels": { "type": "array" },
-              "series": { "type": "array" }
+              "labels": { "type": "array", "items": { "anyOf": [{ "type": "string" }, { "type": "number" }] } },
+              "series": { "type": "array", "items": { "type": "object" } }
             },
             "required": ["kind"]
           },
@@ -436,7 +441,7 @@ public enum OpenUILoomLibrary {
             "type": "object",
             "properties": {
               "name": { "type": "string" },
-              "children": { "type": "array" }
+              "children": { "type": "array", "items": { "anyOf": [\(allComponentRefsJSON)] } }
             },
             "required": ["name", "children"]
           },
@@ -444,7 +449,19 @@ public enum OpenUILoomLibrary {
             "type": "object",
             "properties": {
               "label": { "type": "string" },
-              "control": { "type": "object" },
+              "control": {
+                "anyOf": [
+                  { "$ref": "#/$defs/Input" },
+                  { "$ref": "#/$defs/TextArea" },
+                  { "$ref": "#/$defs/Select" },
+                  { "$ref": "#/$defs/Checkbox" },
+                  { "$ref": "#/$defs/Switch" },
+                  { "$ref": "#/$defs/Slider" },
+                  { "$ref": "#/$defs/RadioGroup" },
+                  { "$ref": "#/$defs/DatePicker" },
+                  { "$ref": "#/$defs/SegmentedControl" }
+                ]
+              },
               "hint": { "type": "string" },
               "required": { "type": "boolean" }
             },
@@ -474,7 +491,7 @@ public enum OpenUILoomLibrary {
             "type": "object",
             "properties": {
               "value": { "type": "string" },
-              "items": { "type": "array" },
+              "items": { "type": "array", "items": { "anyOf": [{ "$ref": "#/$defs/SelectItem" }, { "type": "object" }, { "type": "string" }] } },
               "placeholder": { "type": "string" },
               "name": { "type": "string" }
             },
@@ -491,20 +508,20 @@ public enum OpenUILoomLibrary {
           "Checkbox": {
             "type": "object",
             "properties": {
-              "value": { "type": "boolean" },
+              "value": { "type": "boolean", "default": false },
               "label": { "type": "string" },
               "name": { "type": "string" }
             },
-            "required": ["label"]
+            "required": ["value", "label"]
           },
           "Switch": {
             "type": "object",
             "properties": {
-              "value": { "type": "boolean" },
+              "value": { "type": "boolean", "default": false },
               "label": { "type": "string" },
               "name": { "type": "string" }
             },
-            "required": ["label"]
+            "required": ["value", "label"]
           },
           "Slider": {
             "type": "object",
@@ -522,7 +539,7 @@ public enum OpenUILoomLibrary {
             "type": "object",
             "properties": {
               "value": { "type": "string" },
-              "options": { "type": "array" },
+              "options": { "type": "array", "items": { "anyOf": [{ "type": "object" }, { "type": "string" }] } },
               "label": { "type": "string" },
               "name": { "type": "string" }
             },
@@ -549,17 +566,17 @@ public enum OpenUILoomLibrary {
           "Buttons": {
             "type": "object",
             "properties": {
-              "items": { "type": "array" }
+              "items": { "type": "array", "items": { "$ref": "#/$defs/Button" } }
             },
             "required": ["items"]
           },
           "SegmentedControl": {
             "type": "object",
             "properties": {
-              "value": { "type": "number" },
-              "options": { "type": "array" }
+              "value": { "type": "number", "default": 0 },
+              "options": { "type": "array", "items": { "type": "string" } }
             },
-            "required": ["options"]
+            "required": ["value", "options"]
           }
         }
       }

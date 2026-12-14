@@ -1,5 +1,62 @@
 import Foundation
-import LoomCore
+@preconcurrency import LoomCore
+
+/// Strict URL allowlist policy for untrusted links and `@OpenUrl` actions.
+public enum OpenUILoomURLPolicy {
+    /// Allowed URL schemes (matched case-insensitively).
+    public static let allowedSchemes: Set<String> = ["http", "https", "mailto"]
+
+    /// Validates a raw URL string against the untrusted URL policy.
+    ///
+    /// Rejects control characters, empty/relative URLs, non-allowlisted schemes
+    /// (such as `javascript:`, `file:`, `data:`), `http`/`https` URLs without a host,
+    /// and `mailto:` URLs without a recipient/resource specifier.
+    public static func validatedURL(_ raw: String) -> URL? {
+        // Reject any C0, DEL, or C1 control characters before parsing to prevent
+        // scheme-smuggling or header-injection parser differentials.
+        guard !raw.unicodeScalars.contains(where: {
+            $0.value < 0x20 || $0.value == 0x7F || (0x80...0x9F).contains($0.value)
+        }) else {
+            return nil
+        }
+
+        let trimmed = raw.trimmingCharacters(in: .whitespaces)
+        guard !trimmed.isEmpty else { return nil }
+
+        guard let url = URL(string: trimmed),
+              let scheme = url.scheme?.lowercased(),
+              allowedSchemes.contains(scheme)
+        else {
+            return nil
+        }
+
+        switch scheme {
+        case "http", "https":
+            guard let host = url.host, !host.isEmpty else {
+                return nil
+            }
+            return url
+
+        case "mailto":
+            guard let components = URLComponents(url: url, resolvingAgainstBaseURL: false) else {
+                return nil
+            }
+            let recipient = components.path.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !recipient.isEmpty else {
+                return nil
+            }
+            return url
+
+        default:
+            return nil
+        }
+    }
+
+    /// Returns `true` if `raw` is permitted by `OpenUILoomURLPolicy`.
+    public static func isAllowed(_ raw: String) -> Bool {
+        validatedURL(raw) != nil
+    }
+}
 
 /// Structured action emitted from an interactive Loom document back to the host application.
 public enum OpenUILoomAction: Equatable, Sendable {
@@ -13,6 +70,8 @@ public enum OpenUILoomAction: Equatable, Sendable {
     case resetState(names: [String])
     /// `@Run(statementId)` query/mutation trigger.
     case run(statementId: String)
+    /// Explicitly unsupported OpenUI action kind emitted for diagnostics.
+    case unsupported(kind: String, detail: String)
     /// Custom or fallback event emitted by the rendered UI.
     case custom(name: String, payload: [String: String])
 
@@ -38,6 +97,8 @@ public enum OpenUILoomAction: Equatable, Sendable {
             return "@Reset(\(names.joined(separator: ", ")))"
         case let .run(statementId):
             return "@Run(\(statementId))"
+        case let .unsupported(kind, detail):
+            return detail.isEmpty ? "unsupported(\(kind))" : "unsupported(\(kind): \(detail))"
         case let .custom(name, payload):
             if payload.isEmpty { return "custom(\(name))" }
             let pairs = payload.keys.sorted().map { "\($0)=\(payload[$0] ?? "")" }.joined(separator: ", ")
@@ -56,10 +117,26 @@ public enum OpenUILoomActionDecoder {
         eventName: String,
         args: [Value],
         runtimeState: [String: Value] = [:],
-        fieldSlotToName: [String: String] = [:]
+        fieldSlotToName: [String: String] = [:],
+        excludedSecretSlots: Set<String> = [],
+        allowedFormSlots: Set<String>? = nil,
+        isStreaming: Bool = false
     ) -> OpenUILoomAction? {
-        if eventName == linkEventName, let url = args.first?.asString, !url.isEmpty {
-            return .openURL(url: url)
+        if eventName == linkEventName {
+            if isStreaming {
+                return nil
+            }
+            let raw = args.first?.asString ?? args.first?.text ?? ""
+            if let valid = OpenUILoomURLPolicy.validatedURL(raw) {
+                return .openURL(url: valid.absoluteString)
+            }
+            return .custom(
+                name: "blocked_url",
+                payload: [
+                    "url": raw,
+                    "reason": "disallowed_scheme",
+                ]
+            )
         }
 
         if eventName == actionEventName {
@@ -68,12 +145,26 @@ public enum OpenUILoomActionDecoder {
             case "to_assistant":
                 let message = args.count > 1 ? (args[1].asString ?? args[1].text) : ""
                 let contextMap = args.count > 2 ? decodeStringMap(args[2]) : [:]
-                let formValues = extractFormValues(from: runtimeState, mapping: fieldSlotToName)
+                let formValues = extractFormValues(
+                    from: runtimeState,
+                    mapping: fieldSlotToName,
+                    excludedSecretSlots: excludedSecretSlots,
+                    allowedFormSlots: allowedFormSlots
+                )
                 return .toAssistant(message: message, context: contextMap, formValues: formValues)
 
             case "open_url":
-                let url = args.count > 1 ? (args[1].asString ?? args[1].text) : ""
-                return .openURL(url: url)
+                let raw = args.count > 1 ? (args[1].asString ?? args[1].text) : ""
+                if let valid = OpenUILoomURLPolicy.validatedURL(raw) {
+                    return .openURL(url: valid.absoluteString)
+                }
+                return .custom(
+                    name: "blocked_url",
+                    payload: [
+                        "url": raw,
+                        "reason": "disallowed_scheme",
+                    ]
+                )
 
             case "set_state":
                 let name = args.count > 1 ? (args[1].asString ?? "") : ""
@@ -94,6 +185,11 @@ public enum OpenUILoomActionDecoder {
             case "run":
                 let statementId = args.count > 1 ? (args[1].asString ?? "") : ""
                 return .run(statementId: statementId)
+
+            case "unsupported":
+                let unsupportedKind = args.count > 1 ? (args[1].asString ?? stringifyValue(args[1])) : ""
+                let detail = args.count > 2 ? (args[2].asString ?? stringifyValue(args[2])) : ""
+                return .unsupported(kind: unsupportedKind, detail: detail)
 
             default:
                 var payload: [String: String] = [:]
@@ -130,21 +226,27 @@ public enum OpenUILoomActionDecoder {
         }
     }
 
-    private static func extractFormValues(
+    /// Extracts form values from `runtimeState` using a strict slot whitelist.
+    ///
+    /// Only slots explicitly present in `mapping` are eligible (arbitrary state slot prefixes
+    /// are never scraped). Any slot listed in `excludedSecretSlots` is skipped, and if
+    /// `allowedFormSlots` is provided, only slots contained in that set are included.
+    public static func extractFormValues(
         from runtimeState: [String: Value],
-        mapping: [String: String]
+        mapping: [String: String],
+        excludedSecretSlots: Set<String> = [],
+        allowedFormSlots: Set<String>? = nil
     ) -> [String: String] {
         var out: [String: String] = [:]
-        for (slotName, value) in runtimeState {
-            if let logicalName = mapping[slotName] {
-                out[logicalName] = stringifyValue(value)
-            } else if slotName.hasPrefix("oui_s_") {
-                let logicalName = String(slotName.dropFirst("oui_s_".count))
-                out[logicalName] = stringifyValue(value)
-            } else if slotName.hasPrefix("oui_f_") {
-                let logicalName = String(slotName.dropFirst("oui_f_".count))
-                out[logicalName] = stringifyValue(value)
+        for slotName in runtimeState.keys.sorted() {
+            guard !excludedSecretSlots.contains(slotName) else { continue }
+            if let allowed = allowedFormSlots, !allowed.contains(slotName) {
+                continue
             }
+            guard let logicalName = mapping[slotName], let value = runtimeState[slotName] else {
+                continue
+            }
+            out[logicalName] = stringifyValue(value)
         }
         return out
     }
@@ -158,10 +260,16 @@ public enum OpenUILoomActionDecoder {
         case let .int(i):
             return "\(i)"
         case let .double(d):
-            if d.rounded() == d, abs(d) < 1e12 {
-                return "\(Int(d))"
+            if d.isFinite {
+                if d == 0 {
+                    return "0"
+                }
+                if d.rounded() == d, abs(d) < 1e12 {
+                    return "\(Int(d))"
+                }
+                return String(d)
             }
-            return String(format: "%.2f", d)
+            return String(d)
         case let .string(s):
             return s
         case let .list(items):
