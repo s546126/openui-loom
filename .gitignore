@@ -1,0 +1,11 @@
+.build/
+.build-*/
+.swiftpm/
+Package.resolved
+.DS_Store
+*.xcodeproj
+*.xcworkspace
+DerivedData/
+shots/
+exports/
+.env
