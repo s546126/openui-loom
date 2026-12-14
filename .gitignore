@@ -6,6 +6,7 @@ Package.resolved
 *.xcodeproj
 *.xcworkspace
 DerivedData/
-shots/
-exports/
+/shots/
+/exports/
+!docs/shots/
 .env

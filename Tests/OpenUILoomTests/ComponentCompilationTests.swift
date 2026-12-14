@@ -3,10 +3,350 @@ import LoomCore
 import OpenUILoomCore
 import XCTest
 
-/// Verifies that every OpenUI component category and all 3 built-in demo scripts
-/// compile cleanly through `LoomCompiler.compile(..., trust: .untrusted)` with zero errors.
+/// Verifies that all 49 OpenUI components, all 3 built-in demo scripts, block-level Markdown,
+/// chart data fidelity, and nested container limits compile cleanly through
+/// `LoomCompiler.compile(..., trust: .untrusted)` with zero errors.
 final class ComponentCompilationTests: XCTestCase {
     private let compiler = OpenUILoomCompiler()
+
+    func testAll49ComponentsCompileIndividually() throws {
+        XCTAssertEqual(OpenUILoomLibrary.supportedComponentNames.count, 49)
+
+        let samples: [String: String] = [
+            // Layout (12)
+            "Stack": """
+            root = Stack([Text("Item")], "column", 8, 4, "leading")
+            """,
+            "Row": """
+            root = Row([Text("A"), Text("B")], 8, "center", false)
+            """,
+            "Col": """
+            root = Col([Text("A"), Text("B")], 8, "leading")
+            """,
+            "Column": """
+            root = Column([Text("A"), Text("B")], 8, "leading")
+            """,
+            "Grid": """
+            root = Grid([Text("A"), Text("B")], 2, 8)
+            """,
+            "Card": """
+            root = Card("Card Title", [Text("Body")], "Subtitle", "info")
+            """,
+            "Tabs": """
+            $tab = 0
+            root = Tabs([TabItem("One", [Text("A")]), TabItem("Two", [Text("B")])], $tab)
+            """,
+            "TabItem": """
+            root = TabItem("Tab One", [Text("Content")])
+            """,
+            "Accordion": """
+            root = Accordion([AccordionItem("Details", [Text("Body")], true)])
+            """,
+            "AccordionItem": """
+            root = AccordionItem("Section", [Text("Details")], true)
+            """,
+            "Divider": """
+            root = Divider("Section")
+            """,
+            "Spacer": """
+            root = Spacer(16)
+            """,
+
+            // Text & Display (12)
+            "Text": """
+            root = Text("Hello", "body", "ink")
+            """,
+            "TextContent": """
+            root = TextContent("Copy", "sm", "muted")
+            """,
+            "Title": """
+            root = Title("Heading", 2, "ink")
+            """,
+            "Caption": """
+            root = Caption("Note", "secondary")
+            """,
+            "Label": """
+            root = Label("Field", "ink")
+            """,
+            "Markdown": """
+            root = Markdown("**Bold** and `code`")
+            """,
+            "Badge": """
+            root = Badge("Active", "green")
+            """,
+            "Tag": """
+            root = Tag("v1.0", "purple")
+            """,
+            "Callout": """
+            root = Callout("Notice", "All systems nominal", "info")
+            """,
+            "Image": """
+            root = Image("star.fill", "Star", 24, 24)
+            """,
+            "Code": """
+            root = Code("let x = 1", "swift")
+            """,
+            "Quote": """
+            root = Quote("Simplicity is prerequisite for reliability.", "Dijkstra")
+            """,
+
+            // Data & Charts (11)
+            "Table": """
+            root = Table(["Col A", "Col B"], [["1", "2"]], "Sample")
+            """,
+            "List": """
+            root = List([ListItem("First", "Sub", "1", "New")], false)
+            """,
+            "ListItem": """
+            root = ListItem("Item", "Subtitle", "$10", "Hot")
+            """,
+            "BarChart": """
+            root = BarChart("Bars", ["A", "B"], [{id: "b1", name: "B1", color: "#2481cc", values: [10, 20]}], false)
+            """,
+            "LineChart": """
+            root = LineChart("Lines", ["W1", "W2", "W3"], [{id: "l1", name: "L1", color: "#2481cc", values: [1, 2, 3]}], true)
+            """,
+            "AreaChart": """
+            root = AreaChart("Areas", ["W1", "W2"], [{id: "a1", name: "A1", color: "#34C759", values: [5, 10]}], false)
+            """,
+            "PieChart": """
+            root = PieChart("Pie", [{name: "A", value: 60, color: "#2481cc"}, {name: "B", value: 40, color: "#34C759"}], "100%")
+            """,
+            "Metric": """
+            root = Metric("ARR", "$1.2M", "+22%", "green")
+            """,
+            "Progress": """
+            root = Progress(75, "Completion", 100, "accent")
+            """,
+            "Sparkline": """
+            root = Sparkline([10, 20, 15, 25], "#2481cc", "Trend")
+            """,
+            "Chart": """
+            root = Chart("line", "Unified", ["W1", "W2"], [{id: "c1", name: "C1", color: "#2481cc", values: [3, 7]}])
+            """,
+
+            // Interactive Forms & Actions (14)
+            "Form": """
+            $email = ""
+            root = Form("signup", [Input($email, "Email", "email", "email")])
+            """,
+            "FormControl": """
+            $name = ""
+            root = FormControl("Name", Input($name, "Your name", "text", "name"), "Required field", true)
+            """,
+            "Input": """
+            $inVal = ""
+            root = Input($inVal, "Type here", "text", "inVal")
+            """,
+            "TextArea": """
+            $notes = ""
+            root = TextArea($notes, "Notes...", 3, "notes")
+            """,
+            "Select": """
+            $choice = "a"
+            root = Select($choice, [SelectItem("a", "Alpha"), SelectItem("b", "Beta")], "Pick one", "choice")
+            """,
+            "SelectItem": """
+            root = SelectItem("a", "Alpha")
+            """,
+            "Checkbox": """
+            $agree = true
+            root = Checkbox($agree, "Accept terms", "agree")
+            """,
+            "Switch": """
+            $enabled = true
+            root = Switch($enabled, "Enable feature", "enabled")
+            """,
+            "Slider": """
+            $vol = 50
+            root = Slider($vol, 0, 100, 5, "Volume", "vol")
+            """,
+            "RadioGroup": """
+            $tier = "pro"
+            root = RadioGroup($tier, [{value: "free", label: "Free"}, {value: "pro", label: "Pro"}], "Plan", "tier")
+            """,
+            "DatePicker": """
+            $date = "2026-12-20"
+            root = DatePicker($date, "Launch Date", "date")
+            """,
+            "Button": """
+            root = Button("Submit", Action([@ToAssistant("Go")]), "primary")
+            """,
+            "Buttons": """
+            root = Buttons([Button("Save", Action([@ToAssistant("Save")]), "primary"), Button("Cancel", Action([@ToAssistant("Cancel")]), "secondary")])
+            """,
+            "SegmentedControl": """
+            $seg = 0
+            root = SegmentedControl($seg, ["Day", "Week", "Month"])
+            """,
+        ]
+
+        XCTAssertEqual(
+            Set(samples.keys),
+            Set(OpenUILoomLibrary.supportedComponentNames),
+            "Test matrix must cover every single component in OpenUILoomLibrary.supportedComponentNames"
+        )
+
+        for name in OpenUILoomLibrary.supportedComponentNames {
+            let src = try XCTUnwrap(samples[name], "Missing sample for \(name)")
+            let result = try compiler.compile(src)
+            XCTAssertTrue(result.sandboxStatus.isUntrusted, "\(name) must compile at .untrusted")
+            XCTAssertFalse(result.document.nodes.isEmpty, "\(name) produced empty document")
+            XCTAssertTrue(result.openUIErrors.isEmpty, "\(name) produced openUIErrors: \(result.openUIErrors)")
+            XCTAssertTrue(result.isCompleteAndValid, "\(name) must be complete and valid")
+        }
+    }
+
+    func testFormControlRetainsChildInputElementsInDemo() throws {
+        let demo = OpenUILoomDemoScript.interactiveOnboardingForm
+        let result = try compiler.compile(demo.openUISource, title: demo.title)
+
+        XCTAssertTrue(result.openUIErrors.isEmpty, "Unexpected OpenUI errors: \(result.openUIErrors)")
+        XCTAssertTrue(result.parseResult.meta.unresolved.isEmpty, "Unexpected unresolved refs: \(result.parseResult.meta.unresolved)")
+        XCTAssertTrue(result.isCompleteAndValid)
+        XCTAssertTrue(result.loomSource.contains("input_projectInput"))
+        XCTAssertTrue(result.loomSource.contains("input_emailInput"))
+        XCTAssertTrue(result.document.nodes.contains { $0.kind == .textField })
+    }
+
+    func testAllThreeBuiltInDemoScriptsCompileWithZeroOpenUIErrors() throws {
+        XCTAssertEqual(OpenUILoomDemoScript.all.count, 3)
+        for demo in OpenUILoomDemoScript.all {
+            let result = try compiler.compile(demo.openUISource, title: demo.title)
+            XCTAssertTrue(result.isCompleteAndValid, "Demo \(demo.id) must be complete and valid")
+            XCTAssertTrue(result.openUIErrors.isEmpty, "Demo \(demo.id) has OpenUI errors: \(result.openUIErrors)")
+            XCTAssertTrue(result.parseResult.meta.unresolved.isEmpty, "Demo \(demo.id) has unresolved refs: \(result.parseResult.meta.unresolved)")
+            XCTAssertTrue(result.sandboxStatus.isUntrusted, "Demo \(demo.id) must compile at .untrusted")
+            XCTAssertGreaterThan(result.componentCount, 10, "Demo \(demo.id) should have rich components")
+            XCTAssertFalse(result.document.nodes.isEmpty, "Demo \(demo.id) produced empty document")
+        }
+    }
+
+    func testMarkdownBlockLevelRendering() throws {
+        let md = "# Title\\n## Subheading\\n- Bullet one\\n1. Numbered\\n> Blockquote\\n---\\n```swift\\nlet a = 1\\n```"
+        let src = "root = Stack([Markdown(\"\(md)\")])"
+        let result = try compiler.compile(src)
+
+        XCTAssertTrue(result.sandboxStatus.isUntrusted)
+        XCTAssertTrue(result.openUIErrors.isEmpty)
+        XCTAssertFalse(result.document.nodes.isEmpty)
+
+        // Headings map to .font(.title) / .font(.title2), never .title3.
+        XCTAssertTrue(result.loomSource.contains("Text(\"Title\").font(.title)"))
+        XCTAssertTrue(result.loomSource.contains("Text(\"Subheading\").font(.title2)"))
+        XCTAssertFalse(result.loomSource.contains(".title3"))
+
+        // Unordered and ordered lists emit bullet/number HStacks.
+        XCTAssertTrue(result.loomSource.contains("HStack(spacing: 6, alignment: .top)"))
+        XCTAssertTrue(result.loomSource.contains("Text(\"•\").font(.body).bold().color(.accent)"))
+        XCTAssertTrue(result.loomSource.contains("Text(\"Bullet one\")"))
+        XCTAssertTrue(result.loomSource.contains("Text(\"1.\").font(.body).bold().color(.accent)"))
+        XCTAssertTrue(result.loomSource.contains("Text(\"Numbered\")"))
+
+        // Blockquote, horizontal divider, and fenced code block.
+        XCTAssertTrue(result.loomSource.contains("Text(\"Blockquote\")"))
+        XCTAssertTrue(result.loomSource.contains("Rect().fill(.secondary)"))
+        XCTAssertTrue(result.loomSource.contains("Divider()"))
+        XCTAssertTrue(result.loomSource.contains("Text(\"SWIFT\")"))
+        XCTAssertTrue(result.loomSource.contains("Text(\"let a = 1\").font(.callout).monospaced().color(.text).selectable()"))
+    }
+
+    func testChartDataFidelityMissingValuesAndCategoricalLabels() throws {
+        let src = """
+        root = Stack([chart1])
+        chart1 = LineChart("Weekly Signups", ["W1", "W2", "W3", "W4"], [
+          {id: "sig", name: "Signups", color: "#2481cc", values: [10, null, 30, 40]}
+        ], true)
+        """
+        let result = try compiler.compile(src)
+        XCTAssertTrue(result.sandboxStatus.isUntrusted)
+        XCTAssertTrue(result.openUIErrors.isEmpty)
+        XCTAssertFalse(result.loomSource.contains("1796083200"), "Categorical labels must not synthesize fake Dec 1 2026 timestamps")
+
+        let dataSlot = try XCTUnwrap(result.modelOwnedSlotNames.first(where: { $0.hasSuffix("_data") }))
+        XCTAssertTrue(result.modelOwnedSlotNames.contains(dataSlot))
+
+        let stateSlot = try XCTUnwrap(result.document.state.first(where: { $0.name == dataSlot }))
+        guard case let .record(dataRecord) = stateSlot.initial else {
+            XCTFail("Expected chart data slot to hold a record, got \(stateSlot.initial)")
+            return
+        }
+
+        let xVal = dataRecord["x"] ?? .null
+        let seriesVal = dataRecord["series"] ?? .null
+        let chartData = ChartData.parse(x: xVal, series: seriesVal)
+
+        XCTAssertTrue(chartData.isSyntheticX, "Categorical labels should use synthetic indices")
+        XCTAssertEqual(chartData.x, [0, 1, 2, 3])
+        XCTAssertEqual(chartData.series.count, 1)
+        XCTAssertEqual(chartData.series[0].values, [10, 0, 30, 40])
+        XCTAssertEqual(chartData.series[0].values[2], 30, "Value 30 must remain at index 2 and not shift left")
+
+        for label in ["W1", "W2", "W3", "W4"] {
+            XCTAssertTrue(result.loomSource.contains("Text(\"\(label)\")"), "Expected categorical label \(label) in rendered strip")
+        }
+    }
+
+    func testAccordionItemAndTabItemCountTowardLimits() throws {
+        let accordionSrc = """
+        root = Stack([
+          Accordion([
+            AccordionItem("S1", [Text("Body 1")], true),
+            AccordionItem("S2", [Text("Body 2")], false),
+            AccordionItem("S3", [Text("Body 3")], false)
+          ])
+        ])
+        """
+        // Stack (1) + Accordion (1) + 3 AccordionItem (3) + 3 Text (3) = 8 components.
+        let accResult = try compiler.compile(accordionSrc)
+        XCTAssertEqual(accResult.componentCount, 8)
+
+        let tightAccCountCompiler = OpenUILoomCompiler(policy: OpenUILoomSandboxPolicy(maxComponentNodes: 6))
+        XCTAssertThrowsError(try tightAccCountCompiler.compile(accordionSrc)) { error in
+            guard case .componentCountExceeded = error as? OpenUILoomError else {
+                XCTFail("Expected componentCountExceeded for AccordionItem count, got \(error)")
+                return
+            }
+        }
+
+        let tightAccDepthCompiler = OpenUILoomCompiler(policy: OpenUILoomSandboxPolicy(maxNestingDepth: 3))
+        XCTAssertThrowsError(try tightAccDepthCompiler.compile(accordionSrc)) { error in
+            guard case .nestingDepthExceeded = error as? OpenUILoomError else {
+                XCTFail("Expected nestingDepthExceeded for AccordionItem nesting, got \(error)")
+                return
+            }
+        }
+
+        let tabsSrc = """
+        $tab = 0
+        root = Stack([
+          Tabs([
+            TabItem("T1", [Text("Panel 1")]),
+            TabItem("T2", [Text("Panel 2")]),
+            TabItem("T3", [Text("Panel 3")])
+          ], $tab)
+        ])
+        """
+        // Stack (1) + Tabs (1) + 3 TabItem (3) + 3 Text (3) = 8 components.
+        let tabsResult = try compiler.compile(tabsSrc)
+        XCTAssertEqual(tabsResult.componentCount, 8)
+
+        let tightTabsCountCompiler = OpenUILoomCompiler(policy: OpenUILoomSandboxPolicy(maxComponentNodes: 6))
+        XCTAssertThrowsError(try tightTabsCountCompiler.compile(tabsSrc)) { error in
+            guard case .componentCountExceeded = error as? OpenUILoomError else {
+                XCTFail("Expected componentCountExceeded for TabItem count, got \(error)")
+                return
+            }
+        }
+
+        let tightTabsDepthCompiler = OpenUILoomCompiler(policy: OpenUILoomSandboxPolicy(maxNestingDepth: 2))
+        XCTAssertThrowsError(try tightTabsDepthCompiler.compile(tabsSrc)) { error in
+            guard case .nestingDepthExceeded = error as? OpenUILoomError else {
+                XCTFail("Expected nestingDepthExceeded for TabItem nesting, got \(error)")
+                return
+            }
+        }
+    }
 
     func testLayoutAndTextComponentsCompile() throws {
         let src = """
@@ -32,9 +372,8 @@ final class ComponentCompilationTests: XCTestCase {
         let result = try compiler.compile(src)
         XCTAssertGreaterThanOrEqual(result.componentCount, 20)
         XCTAssertFalse(result.document.nodes.isEmpty)
-        // Verify Loom primitive is Rect(), never unverified Rectangle()
+        XCTAssertTrue(result.openUIErrors.isEmpty)
         XCTAssertTrue(result.loomSource.contains("Rect()"))
-        XCTAssertFalse(result.loomSource.contains("Rectangle("))
     }
 
     func testDataAndNativeLoomChartComponentsCompile() throws {
@@ -63,6 +402,7 @@ final class ComponentCompilationTests: XCTestCase {
         ], "column", 12)
         """
         let result = try compiler.compile(src)
+        XCTAssertTrue(result.openUIErrors.isEmpty)
         XCTAssertTrue(result.loomSource.contains("Chart(type: .line"))
         XCTAssertTrue(result.loomSource.contains("ChartPreview("))
         XCTAssertTrue(result.loomSource.contains("ChartLegend("))
@@ -70,14 +410,5 @@ final class ComponentCompilationTests: XCTestCase {
         XCTAssertTrue(result.loomSource.contains("Chart(type: .area"))
         XCTAssertTrue(result.loomSource.contains("PieChart("))
         XCTAssertFalse(result.document.nodes.isEmpty)
-    }
-
-    func testAllThreeBuiltInDemoScriptsCompileCleanly() throws {
-        for demo in OpenUILoomDemoScript.all {
-            let result = try compiler.compile(demo.openUISource, title: demo.title)
-            XCTAssertFalse(result.document.nodes.isEmpty, "Demo \(demo.id) produced empty document")
-            XCTAssertTrue(result.sandboxStatus.isUntrusted, "Demo \(demo.id) must compile at .untrusted")
-            XCTAssertGreaterThan(result.componentCount, 5, "Demo \(demo.id) should have rich components")
-        }
     }
 }

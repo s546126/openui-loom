@@ -101,6 +101,21 @@ let package = Package(
                 .swiftLanguageMode(.v5),
             ]
         ),
+        // macOS-only UI & integration test suite (focus, charts, SSE streaming)
+        .testTarget(
+            name: "OpenUILoomUITests",
+            dependencies: [
+                "OpenUILoomCore",
+                "OpenUILoom",
+                .product(name: "OpenUILang", package: "openui"),
+                .product(name: "LoomCore", package: "Loom"),
+                .product(name: "LoomCompiler", package: "Loom"),
+                .product(name: "LoomUI", package: "Loom"),
+            ],
+            swiftSettings: [
+                .swiftLanguageMode(.v5),
+            ]
+        ),
     ]
 )
 
