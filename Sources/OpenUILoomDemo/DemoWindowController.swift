@@ -246,7 +246,7 @@ final class DemoWindowController: NSWindowController {
                 name: name,
                 payload: redactDictionary(payload)
             )
-        case .openURL, .resetState, .run, .unsupported:
+        case .openURL, .resetState, .run, .unsupported, .validationFailed:
             sanitized = action
         }
         return sanitized.summary

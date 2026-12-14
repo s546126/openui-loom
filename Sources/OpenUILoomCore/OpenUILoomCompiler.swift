@@ -74,6 +74,8 @@ public struct OpenUILoomCompileResult {
     public let warnings: [String]
     /// Security sandbox status snapshot.
     public let sandboxStatus: OpenUILoomSandboxStatus
+    /// Spec §5.4 validation rules keyed by the validated field's Loom state slot.
+    public let fieldValidation: [String: OpenUILoomFieldValidation]
 
     public init(
         document: Document,
@@ -93,7 +95,8 @@ public struct OpenUILoomCompileResult {
         openUIErrors: [OpenUIError],
         isCompleteAndValid: Bool,
         warnings: [String],
-        sandboxStatus: OpenUILoomSandboxStatus
+        sandboxStatus: OpenUILoomSandboxStatus,
+        fieldValidation: [String: OpenUILoomFieldValidation] = [:]
     ) {
         self.document = document
         self.loomSource = loomSource
@@ -113,6 +116,7 @@ public struct OpenUILoomCompileResult {
         self.isCompleteAndValid = isCompleteAndValid
         self.warnings = warnings
         self.sandboxStatus = sandboxStatus
+        self.fieldValidation = fieldValidation
     }
 }
 
@@ -259,7 +263,8 @@ public struct OpenUILoomCompiler {
             openUIErrors: openUIErrors,
             isCompleteAndValid: isCompleteAndValid,
             warnings: warnings,
-            sandboxStatus: status
+            sandboxStatus: status,
+            fieldValidation: emission.fieldValidation
         )
     }
 

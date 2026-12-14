@@ -1,21 +1,35 @@
 import Foundation
 import LoomCore
+import OpenUILang
 import OpenUILoomCore
 import XCTest
 
-/// Verifies that all 49 OpenUI components, all 3 built-in demo scripts, block-level Markdown,
+/// Verifies that all 55 OpenUI components, all 3 built-in demo scripts, block-level Markdown,
 /// chart data fidelity, and nested container limits compile cleanly through
 /// `LoomCompiler.compile(..., trust: .untrusted)` with zero errors.
 final class ComponentCompilationTests: XCTestCase {
     private let compiler = OpenUILoomCompiler()
 
-    func testAll49ComponentsCompileIndividually() throws {
-        XCTAssertEqual(OpenUILoomLibrary.supportedComponentNames.count, 49)
+    func testAllSupportedComponentsCompileIndividually() throws {
+        XCTAssertEqual(OpenUILoomLibrary.supportedComponentNames.count, 55)
+        XCTAssertEqual(
+            Set(OpenUILoomLibrary.supportedComponentNames).count,
+            OpenUILoomLibrary.supportedComponentNames.count,
+            "Component names must be unique"
+        )
+        XCTAssertEqual(
+            Set(OpenUILoomLibrary.standard.componentNames),
+            Set(OpenUILoomLibrary.supportedComponentNames),
+            "Every supported component must be registered in the OpenUILang LibrarySpec schema"
+        )
 
         let samples: [String: String] = [
-            // Layout (12)
+            // Layout (13)
             "Stack": """
             root = Stack([Text("Item")], "column", 8, 4, "leading")
+            """,
+            "Box": """
+            root = Box([Text("Boxed"), Badge("New", "green")], 16, "info")
             """,
             "Row": """
             root = Row([Text("A"), Text("B")], 8, "center", false)
@@ -52,9 +66,18 @@ final class ComponentCompilationTests: XCTestCase {
             root = Spacer(16)
             """,
 
-            // Text & Display (12)
+            // Text & Display (15)
             "Text": """
-            root = Text("Hello", "body", "ink")
+            root = Text("Hello", "body", "ink", "center")
+            """,
+            "Photo": """
+            root = Photo("https://example.com/cover.jpg", "Cover photo", 320, 180)
+            """,
+            "Icon": """
+            root = Icon("bolt.fill", "orange", 28)
+            """,
+            "Link": """
+            root = Link("OpenUI spec", "https://openui.com/spec")
             """,
             "TextContent": """
             root = TextContent("Copy", "sm", "muted")
@@ -125,7 +148,7 @@ final class ComponentCompilationTests: XCTestCase {
             root = Chart("line", "Unified", ["W1", "W2"], [{id: "c1", name: "C1", color: "#2481cc", values: [3, 7]}])
             """,
 
-            // Interactive Forms & Actions (14)
+            // Interactive Forms & Actions (16)
             "Form": """
             $email = ""
             root = Form("signup", [Input($email, "Email", "email", "email")])
@@ -134,9 +157,16 @@ final class ComponentCompilationTests: XCTestCase {
             $name = ""
             root = FormControl("Name", Input($name, "Your name", "text", "name"), "Required field", true)
             """,
+            "Field": """
+            $handle = ""
+            root = Field("Handle", Input($handle, "@you", "text", "handle", {required: true, minLength: 3}), "3+ characters", true)
+            """,
             "Input": """
             $inVal = ""
-            root = Input($inVal, "Type here", "text", "inVal")
+            root = Input($inVal, "Type here", "text", "inVal", {required: true})
+            """,
+            "IconButton": """
+            root = IconButton("paperplane.fill", Action([@ToAssistant("Send")]), "Send", "primary")
             """,
             "TextArea": """
             $notes = ""
@@ -170,7 +200,7 @@ final class ComponentCompilationTests: XCTestCase {
             root = DatePicker($date, "Launch Date", "date")
             """,
             "Button": """
-            root = Button("Submit", Action([@ToAssistant("Go")]), "primary")
+            root = Button("Submit", Action([@ToAssistant("Go")]), "primary", true)
             """,
             "Buttons": """
             root = Buttons([Button("Save", Action([@ToAssistant("Save")]), "primary"), Button("Cancel", Action([@ToAssistant("Cancel")]), "secondary")])
@@ -195,6 +225,40 @@ final class ComponentCompilationTests: XCTestCase {
             XCTAssertTrue(result.openUIErrors.isEmpty, "\(name) produced openUIErrors: \(result.openUIErrors)")
             XCTAssertTrue(result.isCompleteAndValid, "\(name) must be complete and valid")
         }
+    }
+
+    func testReferenceLibraryVocabularyAndNewPropsEmitVerifiedLoomModifiers() throws {
+        let src = """
+        root = Stack([hero, links, actions, disabledBtn])
+        hero = Box([Title("Centered", 2, null, "center"), Text("Trailing copy", "body", "muted", "right")], 20, "accent")
+        links = Row([Icon("star.fill", "yellow", 18), Link("Docs", "https://openui.com"), Icon("../etc/passwd", "red", 18)], 8)
+        actions = Buttons([IconButton("paperplane.fill", Action([@ToAssistant("Send")]), "Send", "primary"), IconButton("trash", null, null, "destructive")])
+        disabledBtn = Button("Not yet", Action([@ToAssistant("Later")]), "secondary", true)
+        """
+        let result = try compiler.compile(src)
+        XCTAssertTrue(result.isCompleteAndValid, "errors: \(result.openUIErrors)")
+        XCTAssertEqual(result.componentCount, 12)
+
+        // Text alignment and Button.disabled map to real Loom modifiers.
+        XCTAssertTrue(result.loomSource.contains("Text(\"Centered\").font(.title).color(.text).textAlign(.center)"))
+        XCTAssertTrue(result.loomSource.contains("Text(\"Trailing copy\").font(.body).color(.muted).textAlign(.trailing)"))
+        XCTAssertTrue(result.loomSource.contains("Button(\"Not yet\") { emit(\"openui_action\", \"action_plan\", \"plan_btn_disabledBtn\") }.background(.surface).color(.text).border(.separator, 1).disabled(true)"))
+
+        // Icon admits plain SF Symbol names only; path-like names degrade to a neutral symbol.
+        XCTAssertTrue(result.loomSource.contains("Image(\"star.fill\").color(.yellow).frame(width: 18, height: 18)"))
+        XCTAssertFalse(result.loomSource.contains("etc/passwd\").color"))
+        XCTAssertTrue(result.loomSource.contains("Image(\"questionmark.circle\").color(.red)"))
+
+        // Link routes through the same `open_url` allowlist as `@OpenUrl`.
+        XCTAssertTrue(result.loomSource.contains("Text(\"Docs\").font(.body).color(.accent).underline()"))
+        XCTAssertTrue(result.loomSource.contains("emit(\"openui_action\", \"open_url\", \"https://openui.com\")"))
+
+        // IconButton without an action falls back to the spec §6.3 default action (its label/icon name).
+        XCTAssertNotNil(result.actionPlans["plan_iconbtn_2"] ?? result.actionPlans.values.first(where: {
+            $0.steps == [.continueConversation(message: LangText("trash"), context: nil)]
+        }))
+        XCTAssertTrue(result.loomSource.contains("Button {"))
+        XCTAssertTrue(result.loomSource.contains(".onTap { emit(\"openui_action\", \"action_plan\", \"plan_iconbtn_"))
     }
 
     func testFormControlRetainsChildInputElementsInDemo() throws {

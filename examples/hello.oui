@@ -1,0 +1,17 @@
+// Minimal OpenUI Lang 1.0 program for openui-loom.
+// Compile:  swift run openui-loom-cli compile examples/hello.oui
+$guests = 2
+root = Stack([hero, stats, cta], "column", 14)
+
+hero = Card("Hello, Loom", [intro, chips], "OpenUI Lang 1.0 -> native macOS Core Animation + Metal", "accent")
+intro = Markdown("This card was compiled from **OpenUI Lang** into a Telegram Loom document at `.untrusted` trust.")
+chips = Row([Badge("Sandboxed", "green"), Tag("Zero WebViews", "purple"), Icon("bolt.fill", "orange", 18)], 8, null, true)
+
+stats = Grid([m1, m2, slider], 3, 10)
+m1 = Metric("Compile", "0.2 ms", "P95, release", "green")
+m2 = Metric("Components", "55", "+6 reference names", "info")
+slider = Slider($guests, 1, 6, 1, "Travelers", "guests")
+
+cta = Buttons([book, docs])
+book = Button("Book for my travelers", @ToAssistant("Book a table", {source: "hello.oui"}), "primary")
+docs = IconButton("link", @OpenUrl("https://github.com/TelegramMessenger/Loom"), "Loom engine", "secondary")

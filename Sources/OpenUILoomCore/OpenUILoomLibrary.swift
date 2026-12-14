@@ -3,24 +3,32 @@ import OpenUILang
 
 /// Standard OpenUI Lang 1.0 component library definition targeting Telegram Loom.
 ///
-/// Covers 49 components & aliases across Layout, Text & Display, Data & Charts,
+/// Covers 55 components & aliases across Layout, Text & Display, Data & Charts,
 /// and Interactive Forms & Actions, fully compatible with `OpenUILang.Library`.
+/// Component names follow the OpenUI reference library vocabulary (`Icon`, `Link`, `Photo`,
+/// `Box`, `Field`, `IconButton`) so prompts written for the reference renderer work unchanged.
 public enum OpenUILoomLibrary {
     /// All supported OpenUI component names in canonical category order.
     public static let supportedComponentNames: [String] = [
-        // Layout (12)
-        "Stack", "Row", "Col", "Column", "Grid", "Card",
+        // Layout (13)
+        "Stack", "Row", "Col", "Column", "Grid", "Card", "Box",
         "Tabs", "TabItem", "Accordion", "AccordionItem", "Divider", "Spacer",
-        // Text & Display (12)
+        // Text & Display (15)
         "Text", "TextContent", "Title", "Caption", "Label",
-        "Markdown", "Badge", "Tag", "Callout", "Image", "Code", "Quote",
+        "Markdown", "Badge", "Tag", "Callout", "Image", "Photo", "Icon", "Link", "Code", "Quote",
         // Data & Charts (11)
         "Table", "List", "ListItem", "BarChart", "LineChart", "AreaChart",
         "PieChart", "Metric", "Progress", "Sparkline", "Chart",
-        // Interactive Forms & Actions (14)
-        "Form", "FormControl", "Input", "TextArea", "Select", "SelectItem",
+        // Interactive Forms & Actions (16)
+        "Form", "FormControl", "Field", "Input", "TextArea", "Select", "SelectItem",
         "Checkbox", "Switch", "Slider", "RadioGroup", "DatePicker",
-        "Button", "Buttons", "SegmentedControl",
+        "Button", "IconButton", "Buttons", "SegmentedControl",
+    ]
+
+    /// Components whose `rules` argument is validated (OpenUI Lang 1.0 spec §5.4) before a
+    /// `@ToAssistant` submit runs. Secret inputs (`type: "password"`) never carry rules.
+    public static let validatableComponentNames: Set<String> = [
+        "Input", "TextArea", "Select", "RadioGroup", "DatePicker",
     ]
 
     /// Shared immutable `OpenUILang.Library` configured with the full OpenUI-Loom schema.
@@ -40,17 +48,18 @@ public enum OpenUILoomLibrary {
     Syntax rules:
     - Statements: `id = Component(arg1, arg2, ...)` and state declarations `$name = defaultValue`.
     - References are hoisted: define `root = Stack([...])` on line 1, then define child statements below it.
-    - Actions: `Action([@ToAssistant("msg")])`, `Action([@Set($x, val)])`, `Action([@Reset($x)])`, `Action([@OpenUrl("https://...")])`.
+    - Actions: `Action([@ToAssistant("msg")])`, `Action([@Set($x, val)])`, `Action([@Reset($x)])`, `Action([@OpenUrl("https://...")])`. A single action may be passed bare: `Button("Save", @ToAssistant("Save"))`.
     - Positional arguments only; use `null` to skip optional arguments.
+    - Validation: the last `rules` argument of Input/TextArea/Select/RadioGroup/DatePicker is an object like `{required: true, email: true, minLength: 3}`; it is checked before `@ToAssistant` sends and an error shows under the field.
 
     Key components:
-    - Layout: Stack(children, direction?, gap?, padding?), Row(children, gap?, align?), Col(children, gap?), Grid(children, columns?, gap?), Card(title?, children, subtitle?, tone?), Tabs(items, activeIndex?), TabItem(label, children), Accordion(items), AccordionItem(title, children, expanded?), Divider(), Spacer()
-    - Text: Text(text, variant?, color?), TextContent(text, size?, color?), Title(text, level?), Markdown(text), Badge(text, color?), Tag(text, color?), Callout(title, body?, tone?), Image(src, alt?, width?, height?), Code(text, language?), Quote(text, author?)
-    - Data & Charts: Metric(label, value, delta?, tone?), Progress(value, label?, max?, color?), Table(headers, rows, caption?), List(items), ListItem(title, subtitle?, trailing?, badge?), BarChart(title, labels, series), LineChart(title, labels, series), AreaChart(title, labels, series), PieChart(title, slices), Sparkline(values, color?, label?)
-    - Forms & Actions: Form(name, children), FormControl(label, control, hint?), Input(value, placeholder?, type?, name?), TextArea(value, placeholder?, rows?, name?), Select(value, items, placeholder?, name?), SelectItem(value, label), Checkbox(value, label, name?), Switch(value, label, name?), Slider(value, min?, max?, step?, label?, name?), RadioGroup(value, options, label?, name?), DatePicker(value, label?, name?), SegmentedControl(value, options), Button(label, action?, variant?), Buttons(items)
+    - Layout: Stack(children, direction?, gap?, padding?, align?), Row(children, gap?, align?, wrap?), Col(children, gap?, align?), Grid(children, columns?, gap?), Card(title?, children, subtitle?, tone?), Box(children, padding?, tone?), Tabs(items, activeIndex?), TabItem(label, children), Accordion(items), AccordionItem(title, children, expanded?), Divider(label?), Spacer(size?)
+    - Text: Text(text, variant?, color?, align?), TextContent(text, size?, color?), Title(text, level?, color?, align?), Caption(text, color?), Label(text, color?), Markdown(text), Badge(text, color?), Tag(text, color?), Callout(title, body?, tone?), Image(src, alt?, width?, height?), Photo(src, alt?, width?, height?), Icon(name, color?, size?), Link(text, url), Code(text, language?), Quote(text, author?)
+    - Data & Charts: Metric(label, value, delta?, tone?), Progress(value, label?, max?, color?), Table(headers, rows, caption?), List(items, ordered?), ListItem(title, subtitle?, trailing?, badge?), BarChart(title, labels, series, stacked?), LineChart(title, labels, series, showPreview?), AreaChart(title, labels, series, stacked?), PieChart(title, slices, centerText?), Sparkline(values, color?, label?), Chart(kind, title, labels, series)
+    - Forms & Actions: Form(name, children), FormControl(label, control, hint?, required?), Field(label, control, hint?, required?), Input(value, placeholder?, type?, name?, rules?), TextArea(value, placeholder?, rows?, name?, rules?), Select(value, items, placeholder?, name?, rules?), SelectItem(value, label), Checkbox(value, label, name?), Switch(value, label, name?), Slider(value, min?, max?, step?, label?, name?), RadioGroup(value, options, label?, name?, rules?), DatePicker(value, label?, name?, rules?), SegmentedControl(value, options), Button(label, action?, variant?, disabled?), IconButton(icon, action?, label?, variant?), Buttons(items)
     """
 
-    /// Reusable JSON fragment listing `$ref` objects for all 49 supported components.
+    /// Reusable JSON fragment listing `$ref` objects for all 55 supported components.
     private static let allComponentRefsJSON: String = supportedComponentNames
         .map { "{ \"$ref\": \"#/$defs/\($0)\" }" }
         .joined(separator: ", ")
@@ -62,14 +71,14 @@ public enum OpenUILoomLibrary {
       "version": "1.0.0",
       "root": "Stack",
       "components": {
-        "Input": { "signature": "Input(value: $binding<string>, placeholder?: string, type?: string, name?: string)" },
-        "TextArea": { "signature": "TextArea(value: $binding<string>, placeholder?: string, rows?: number, name?: string)" },
-        "Select": { "signature": "Select(value: $binding<string>, items: SelectItem[], placeholder?: string, name?: string)" },
+        "Input": { "signature": "Input(value: $binding<string>, placeholder?: string, type?: string, name?: string, rules?: object)" },
+        "TextArea": { "signature": "TextArea(value: $binding<string>, placeholder?: string, rows?: number, name?: string, rules?: object)" },
+        "Select": { "signature": "Select(value: $binding<string>, items: SelectItem[], placeholder?: string, name?: string, rules?: object)" },
         "Checkbox": { "signature": "Checkbox(value: $binding<boolean>, label: string, name?: string)" },
         "Switch": { "signature": "Switch(value: $binding<boolean>, label: string, name?: string)" },
         "Slider": { "signature": "Slider(value: $binding<number>, min?: number, max?: number, step?: number, label?: string, name?: string)" },
-        "RadioGroup": { "signature": "RadioGroup(value: $binding<string>, options: any[], label?: string, name?: string)" },
-        "DatePicker": { "signature": "DatePicker(value: $binding<string>, label?: string, name?: string)" },
+        "RadioGroup": { "signature": "RadioGroup(value: $binding<string>, options: any[], label?: string, name?: string, rules?: object)" },
+        "DatePicker": { "signature": "DatePicker(value: $binding<string>, label?: string, name?: string, rules?: object)" },
         "SegmentedControl": { "signature": "SegmentedControl(value: $binding<number>, options: string[])" },
         "Tabs": { "signature": "Tabs(items: TabItem[], activeIndex?: $binding<number>)" }
       },
@@ -81,6 +90,7 @@ public enum OpenUILoomLibrary {
           "Column": { "$ref": "#/$defs/Column" },
           "Grid": { "$ref": "#/$defs/Grid" },
           "Card": { "$ref": "#/$defs/Card" },
+          "Box": { "$ref": "#/$defs/Box" },
           "Tabs": { "$ref": "#/$defs/Tabs" },
           "TabItem": { "$ref": "#/$defs/TabItem" },
           "Accordion": { "$ref": "#/$defs/Accordion" },
@@ -97,6 +107,9 @@ public enum OpenUILoomLibrary {
           "Tag": { "$ref": "#/$defs/Tag" },
           "Callout": { "$ref": "#/$defs/Callout" },
           "Image": { "$ref": "#/$defs/Image" },
+          "Photo": { "$ref": "#/$defs/Photo" },
+          "Icon": { "$ref": "#/$defs/Icon" },
+          "Link": { "$ref": "#/$defs/Link" },
           "Code": { "$ref": "#/$defs/Code" },
           "Quote": { "$ref": "#/$defs/Quote" },
           "Table": { "$ref": "#/$defs/Table" },
@@ -112,6 +125,7 @@ public enum OpenUILoomLibrary {
           "Chart": { "$ref": "#/$defs/Chart" },
           "Form": { "$ref": "#/$defs/Form" },
           "FormControl": { "$ref": "#/$defs/FormControl" },
+          "Field": { "$ref": "#/$defs/Field" },
           "Input": { "$ref": "#/$defs/Input" },
           "TextArea": { "$ref": "#/$defs/TextArea" },
           "Select": { "$ref": "#/$defs/Select" },
@@ -122,6 +136,7 @@ public enum OpenUILoomLibrary {
           "RadioGroup": { "$ref": "#/$defs/RadioGroup" },
           "DatePicker": { "$ref": "#/$defs/DatePicker" },
           "Button": { "$ref": "#/$defs/Button" },
+          "IconButton": { "$ref": "#/$defs/IconButton" },
           "Buttons": { "$ref": "#/$defs/Buttons" },
           "SegmentedControl": { "$ref": "#/$defs/SegmentedControl" }
         },
@@ -185,6 +200,15 @@ public enum OpenUILoomLibrary {
             },
             "required": []
           },
+          "Box": {
+            "type": "object",
+            "properties": {
+              "children": { "type": "array", "items": { "anyOf": [\(allComponentRefsJSON)] } },
+              "padding": { "type": "number" },
+              "tone": { "type": "string" }
+            },
+            "required": ["children"]
+          },
           "Tabs": {
             "type": "object",
             "properties": {
@@ -236,7 +260,8 @@ public enum OpenUILoomLibrary {
             "properties": {
               "text": { "type": "string" },
               "variant": { "type": "string" },
-              "color": { "type": "string" }
+              "color": { "type": "string" },
+              "align": { "type": "string" }
             },
             "required": ["text"]
           },
@@ -254,7 +279,8 @@ public enum OpenUILoomLibrary {
             "properties": {
               "text": { "type": "string" },
               "level": { "type": "number" },
-              "color": { "type": "string" }
+              "color": { "type": "string" },
+              "align": { "type": "string" }
             },
             "required": ["text"]
           },
@@ -315,6 +341,33 @@ public enum OpenUILoomLibrary {
               "height": { "type": "number" }
             },
             "required": ["src"]
+          },
+          "Photo": {
+            "type": "object",
+            "properties": {
+              "src": { "type": "string" },
+              "alt": { "type": "string" },
+              "width": { "type": "number" },
+              "height": { "type": "number" }
+            },
+            "required": ["src"]
+          },
+          "Icon": {
+            "type": "object",
+            "properties": {
+              "name": { "type": "string" },
+              "color": { "type": "string" },
+              "size": { "type": "number" }
+            },
+            "required": ["name"]
+          },
+          "Link": {
+            "type": "object",
+            "properties": {
+              "text": { "type": "string" },
+              "url": { "type": "string" }
+            },
+            "required": ["text", "url"]
           },
           "Code": {
             "type": "object",
@@ -467,13 +520,36 @@ public enum OpenUILoomLibrary {
             },
             "required": ["label", "control"]
           },
+          "Field": {
+            "type": "object",
+            "properties": {
+              "label": { "type": "string" },
+              "control": {
+                "anyOf": [
+                  { "$ref": "#/$defs/Input" },
+                  { "$ref": "#/$defs/TextArea" },
+                  { "$ref": "#/$defs/Select" },
+                  { "$ref": "#/$defs/Checkbox" },
+                  { "$ref": "#/$defs/Switch" },
+                  { "$ref": "#/$defs/Slider" },
+                  { "$ref": "#/$defs/RadioGroup" },
+                  { "$ref": "#/$defs/DatePicker" },
+                  { "$ref": "#/$defs/SegmentedControl" }
+                ]
+              },
+              "hint": { "type": "string" },
+              "required": { "type": "boolean" }
+            },
+            "required": ["label", "control"]
+          },
           "Input": {
             "type": "object",
             "properties": {
               "value": { "type": "string" },
               "placeholder": { "type": "string" },
               "type": { "type": "string" },
-              "name": { "type": "string" }
+              "name": { "type": "string" },
+              "rules": { "type": "object" }
             },
             "required": []
           },
@@ -483,7 +559,8 @@ public enum OpenUILoomLibrary {
               "value": { "type": "string" },
               "placeholder": { "type": "string" },
               "rows": { "type": "number" },
-              "name": { "type": "string" }
+              "name": { "type": "string" },
+              "rules": { "type": "object" }
             },
             "required": []
           },
@@ -493,7 +570,8 @@ public enum OpenUILoomLibrary {
               "value": { "type": "string" },
               "items": { "type": "array", "items": { "anyOf": [{ "$ref": "#/$defs/SelectItem" }, { "type": "object" }, { "type": "string" }] } },
               "placeholder": { "type": "string" },
-              "name": { "type": "string" }
+              "name": { "type": "string" },
+              "rules": { "type": "object" }
             },
             "required": []
           },
@@ -541,7 +619,8 @@ public enum OpenUILoomLibrary {
               "value": { "type": "string" },
               "options": { "type": "array", "items": { "anyOf": [{ "type": "object" }, { "type": "string" }] } },
               "label": { "type": "string" },
-              "name": { "type": "string" }
+              "name": { "type": "string" },
+              "rules": { "type": "object" }
             },
             "required": []
           },
@@ -550,7 +629,8 @@ public enum OpenUILoomLibrary {
             "properties": {
               "value": { "type": "string" },
               "label": { "type": "string" },
-              "name": { "type": "string" }
+              "name": { "type": "string" },
+              "rules": { "type": "object" }
             },
             "required": []
           },
@@ -559,9 +639,20 @@ public enum OpenUILoomLibrary {
             "properties": {
               "label": { "type": "string" },
               "action": { "$ref": "#/$defs/ActionExpression" },
-              "variant": { "type": "string" }
+              "variant": { "type": "string" },
+              "disabled": { "type": "boolean" }
             },
             "required": ["label"]
+          },
+          "IconButton": {
+            "type": "object",
+            "properties": {
+              "icon": { "type": "string" },
+              "action": { "$ref": "#/$defs/ActionExpression" },
+              "label": { "type": "string" },
+              "variant": { "type": "string" }
+            },
+            "required": ["icon"]
           },
           "Buttons": {
             "type": "object",

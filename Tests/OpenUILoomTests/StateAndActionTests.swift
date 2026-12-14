@@ -328,4 +328,138 @@ final class StateAndActionTests: XCTestCase {
         )
         XCTAssertEqual(resetState, .resetState(names: ["guests", "notes"]))
     }
+
+    // MARK: - Spec §6.3: one action without a wrapper, default button action, action lists are data
+
+    func testBareActionAndDefaultActionFollowSpecSixPointThree() throws {
+        // Note: `Button("List", [@Set($x, 1), @ToAssistant("x")])` (an action *list* as data) is the
+        // documented upstream Swift `OpenUILang` deviation on `actions/011-action-list-is-data`
+        // (reports `type-mismatch`), so it is intentionally not asserted here.
+        let src = """
+        root = Stack([bare, wrapped, byLabel])
+        bare = Button("Save", @ToAssistant("Save order"))
+        wrapped = Button("Save too", Action([@ToAssistant("Save order")]))
+        byLabel = Button("Just a label")
+        """
+        let session = OpenUILoomStreamSession(minCompileIntervalMs: 0)
+        _ = session.push(src + "\n")
+        let compiled = try XCTUnwrap(session.finish().compiled)
+        XCTAssertTrue(compiled.isCompleteAndValid, "errors: \(compiled.openUIErrors)")
+
+        // `Button("Save", @ToAssistant(...))` equals `Button("Save", Action([@ToAssistant(...)]))`.
+        XCTAssertEqual(compiled.actionPlans["plan_btn_bare"]?.steps, compiled.actionPlans["plan_btn_wrapped"]?.steps)
+        XCTAssertEqual(
+            compiled.actionPlans["plan_btn_bare"]?.steps,
+            [.continueConversation(message: LangText("Save order"), context: nil)]
+        )
+
+        // A button without an action sends `continue_conversation` with its label as the message.
+        XCTAssertEqual(
+            compiled.actionPlans["plan_btn_byLabel"]?.steps,
+            [.continueConversation(message: LangText("Just a label"), context: nil)]
+        )
+        let byLabel = session.executeActionPlan(id: "plan_btn_byLabel")
+        XCTAssertEqual(byLabel.actions, [.toAssistant(message: "Just a label", context: [:], formValues: [:])])
+
+        // Every `@ToAssistant` is dispatched through the host-side plan table (never a pre-baked emit).
+        XCTAssertFalse(compiled.loomSource.contains("\"to_assistant\""))
+        XCTAssertTrue(compiled.loomSource.contains("\"action_plan\", \"plan_btn_bare\""))
+    }
+
+    // MARK: - Spec §5.4: validation rules gate `@ToAssistant` and render inline errors
+
+    func testValidationRulesBlockSubmitRenderInlineErrorsAndClearOnFix() throws {
+        let src = """
+        $email = ""
+        $handle = "ok"
+        $plan = "free"
+        root = Form("signup", [emailField, handleField, planSelect, submit])
+        emailField = Input($email, "Email", "email", "email", {required: true, email: true})
+        handleField = Input($handle, "Handle", "text", "handle", {minLength: 3, maxLength: 12})
+        planSelect = Select($plan, [SelectItem("free", "Free"), SelectItem("pro", "Pro")], "Plan", "plan", {required: true})
+        submit = Button("Create account", Action([@ToAssistant("Create my account", {source: "form"}), @Set($handle, "sent")]), "primary")
+        """
+        let session = OpenUILoomStreamSession(minCompileIntervalMs: 0)
+        _ = session.push(src + "\n")
+        let compiled = try XCTUnwrap(session.finish().compiled)
+        XCTAssertTrue(compiled.isCompleteAndValid, "errors: \(compiled.openUIErrors)")
+
+        // Error slots are declared empty and rendered conditionally beneath each validated control.
+        XCTAssertEqual(Set(compiled.fieldValidation.keys), ["oui_s_email", "oui_s_handle", "oui_s_plan"])
+        for slot in ["oui_s_email", "oui_s_handle", "oui_s_plan"] {
+            let errorSlot = "\(slot)_err"
+            XCTAssertEqual(compiled.fieldValidation[slot]?.errorSlot, errorSlot)
+            XCTAssertNotNil(compiled.document.slot(named: errorSlot), "missing \(errorSlot)")
+            XCTAssertTrue(compiled.loomSource.contains("if \(errorSlot) != \"\" {"))
+            XCTAssertTrue(compiled.loomSource.contains("Text(\(errorSlot)).font(.caption).color(.red)"))
+            XCTAssertNil(compiled.fieldSlotToName[errorSlot], "error slots must never be exported as form values")
+        }
+        // `$plan` already holds a valid option, so only email (empty) and handle (too short) fail.
+        XCTAssertEqual(compiled.fieldSlotToName["oui_s_email"], "$email")
+
+        // 1. Submit with an empty email -> blocked, plan stops before `@Set`, inline errors written.
+        let blocked = session.executeActionPlan(id: "plan_btn_submit")
+        XCTAssertEqual(blocked.actions.count, 1)
+        guard case let .validationFailed(message, errors)? = blocked.actions.first else {
+            return XCTFail("Expected .validationFailed, got \(blocked.actions)")
+        }
+        XCTAssertEqual(message, "Create my account")
+        XCTAssertEqual(errors, ["$email": "This field is required", "$handle": "Must be at least 3 characters"])
+        XCTAssertTrue(blocked.didMutateState)
+        XCTAssertEqual(blocked.mutatedSlots["oui_s_email_err"], .string("This field is required"))
+        XCTAssertEqual(blocked.mutatedSlots["oui_s_handle_err"], .string("Must be at least 3 characters"))
+        XCTAssertNil(blocked.mutatedSlots["oui_s_plan_err"], "passing fields with no prior error need no write")
+        XCTAssertEqual(session.currentStoreSnapshot["$handle"], OpenUILang.PropValue.string("ok"), "@Set after a failed submit must not run")
+        XCTAssertNotNil(blocked.recompiled)
+
+        // 2. User types an invalid email -> still blocked, message changes.
+        session.syncHostState(["oui_s_email": .string("not-an-email"), "oui_s_handle": .string("judge")])
+        let stillBlocked = session.executeActionPlan(
+            id: "plan_btn_submit",
+            runtimeState: [
+                "oui_s_email": .string("not-an-email"),
+                "oui_s_handle": .string("judge"),
+                "oui_s_email_err": .string("This field is required"),
+                "oui_s_handle_err": .string("Must be at least 3 characters"),
+            ]
+        )
+        guard case let .validationFailed(_, errors2)? = stillBlocked.actions.first else {
+            return XCTFail("Expected .validationFailed, got \(stillBlocked.actions)")
+        }
+        XCTAssertEqual(errors2, ["$email": "Please enter a valid email"])
+        XCTAssertEqual(stillBlocked.mutatedSlots["oui_s_email_err"], .string("Please enter a valid email"))
+        XCTAssertEqual(stillBlocked.mutatedSlots["oui_s_handle_err"], .string(""), "fixed field clears its inline error")
+
+        // 3. Valid input -> errors cleared, `@ToAssistant` fires with form values, `@Set` runs.
+        let ok = session.executeActionPlan(
+            id: "plan_btn_submit",
+            runtimeState: [
+                "oui_s_email": .string("judge@openui.dev"),
+                "oui_s_handle": .string("judge"),
+                "oui_s_plan": .string("free"),
+                "oui_s_email_err": .string("Please enter a valid email"),
+                "oui_s_handle_err": .string(""),
+            ]
+        )
+        XCTAssertEqual(ok.mutatedSlots["oui_s_email_err"], .string(""))
+        XCTAssertEqual(ok.actions.count, 2)
+        XCTAssertEqual(
+            ok.actions.first,
+            .toAssistant(
+                message: "Create my account",
+                context: ["source": "form"],
+                formValues: ["$email": "judge@openui.dev", "$handle": "judge", "$plan": "free"]
+            )
+        )
+        XCTAssertEqual(ok.actions.last, .setState(name: "$handle", value: "sent"))
+        XCTAssertEqual(session.currentStoreSnapshot["$handle"], OpenUILang.PropValue.string("sent"))
+
+        // Fields without rules never gain validation state; secret inputs are never validated.
+        let plain = try OpenUILoomCompiler().compile("""
+        $pw = ""
+        root = Stack([Input($pw, "Password", "password", "pw", {required: true}), Input(null, "Note", "text", "note")])
+        """)
+        XCTAssertTrue(plain.fieldValidation.isEmpty)
+        XCTAssertFalse(plain.loomSource.contains("_err"))
+    }
 }

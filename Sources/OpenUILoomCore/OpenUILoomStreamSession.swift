@@ -239,8 +239,10 @@ public final class OpenUILoomStreamSession {
         var actions: [OpenUILoomAction] = []
         var didMutateState = false
         var mutatedSlots: [String: Value] = [:]
+        var stopPlan = false
 
         for step in plan.steps.prefix(compiler.policy.maxActionSteps) {
+            if stopPlan { break }
             switch step {
             case let .set(target, valueAST):
                 let newVal = parseResult.evaluate(
@@ -281,6 +283,26 @@ public final class OpenUILoomStreamSession {
                 didMutateState = true
 
             case let .continueConversation(message, context):
+                // Spec §5.4: a form submits only when every field passes its `rules`.
+                // Error slots are written for the host to render inline; a failure stops the plan
+                // (like a failed mutation in spec §6.3) so later steps never run on invalid input.
+                let validation = Self.validateFields(
+                    of: activeResult,
+                    runtimeState: effectiveRuntimeState
+                )
+                for (errorSlot, loomVal) in validation.slotUpdates {
+                    preservedLoomState[errorSlot] = loomVal
+                    lastSyncedLoomState[errorSlot] = loomVal
+                    mutatedSlots[errorSlot] = loomVal
+                    effectiveRuntimeState[errorSlot] = loomVal
+                    didMutateState = true
+                }
+                if !validation.errors.isEmpty {
+                    actions.append(.validationFailed(message: message.string, errors: validation.errors))
+                    stopPlan = true
+                    break
+                }
+
                 let ctxMap = Self.decodeStringMap(from: context)
                 let formValues = OpenUILoomActionDecoder.extractFormValues(
                     from: effectiveRuntimeState,
@@ -528,6 +550,50 @@ public final class OpenUILoomStreamSession {
         }
     }
 
+    // MARK: - Spec §5.4 Form Validation
+
+    /// Outcome of validating every rule-bearing field in a compiled document.
+    public struct FieldValidationOutcome: Equatable {
+        /// First failing message per logical field name (empty when the form may submit).
+        public let errors: [String: String]
+        /// Error-slot writes the host must apply (`""` clears a previously shown message).
+        public let slotUpdates: [String: Value]
+    }
+
+    /// Validates every field that declared `rules` against the live runtime state (spec §5.4).
+    ///
+    /// Only error slots whose text actually changes are included in `slotUpdates`, so a clean
+    /// resubmit after fixing a field clears the inline message exactly once.
+    public static func validateFields(
+        of result: OpenUILoomCompileResult,
+        runtimeState: [String: Value]
+    ) -> FieldValidationOutcome {
+        var errors: [String: String] = [:]
+        var slotUpdates: [String: Value] = [:]
+        for slot in result.fieldValidation.keys.sorted() {
+            guard let field = result.fieldValidation[slot] else { continue }
+            let rules = parseStructuredRules(field.rules)
+            let currentValue: Value
+            if let live = runtimeState[slot] {
+                currentValue = live
+            } else if let idx = result.document.slot(named: slot), idx < result.document.state.count {
+                currentValue = result.document.state[idx].initial
+            } else {
+                currentValue = .null
+            }
+            let message = validate(propValue(from: currentValue), rules) ?? ""
+            if !message.isEmpty {
+                // Report under the same key `@ToAssistant` form values use for this slot.
+                errors[result.fieldSlotToName[slot] ?? field.logicalName] = message
+            }
+            let previous = runtimeState[field.errorSlot]?.asString ?? ""
+            if previous != message {
+                slotUpdates[field.errorSlot] = .string(message)
+            }
+        }
+        return FieldValidationOutcome(errors: errors, slotUpdates: slotUpdates)
+    }
+
     // MARK: - Private Helpers
 
     private func shouldDebounce(now: Date?) -> Bool {
@@ -635,12 +701,15 @@ public final class OpenUILoomStreamSession {
                 isFinished = true
                 lastTerminalError = error.localizedDescription
             }
+            // Spec §2.2: "While streaming, a missing entry is not an error." Prose or a markdown
+            // fence opener arriving before `root = ...` must not surface as a transient error.
+            let awaitingRoot = !isFinal && (error as? OpenUILoomError) == .noRootElement
             return OpenUILoomStreamUpdate(
                 compiled: nil,
                 wasDebounced: false,
                 isIncomplete: parseResult.meta.incomplete,
                 chunkCount: chunkCount,
-                transientError: error.localizedDescription
+                transientError: awaitingRoot ? nil : error.localizedDescription
             )
         }
     }

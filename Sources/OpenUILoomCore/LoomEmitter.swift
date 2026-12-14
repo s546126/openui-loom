@@ -2,6 +2,28 @@ import Foundation
 import enum LoomCore.LoomRuntimeLimits
 import OpenUILang
 
+/// Validation rules attached to a form field (OpenUI Lang 1.0 spec §5.4), keyed by the field's
+/// Loom state slot. `rules` is the raw `{required: true, email: true, ...}` object; the host
+/// parses it with `OpenUILang.parseStructuredRules` when a `@ToAssistant` submit runs and writes
+/// the first failing message into `errorSlot` (an empty string clears the inline error).
+public struct OpenUILoomFieldValidation: Sendable, Equatable {
+    /// Loom state slot holding the field's value.
+    public let slot: String
+    /// Logical OpenUI field name reported in `validation_failed` payloads.
+    public let logicalName: String
+    /// Loom state slot (`<slot>_err`) that renders the inline error text under the control.
+    public let errorSlot: String
+    /// Raw OpenUI `rules` object exactly as written in the program.
+    public let rules: OpenUILang.PropValue
+
+    public init(slot: String, logicalName: String, errorSlot: String, rules: OpenUILang.PropValue) {
+        self.slot = slot
+        self.logicalName = logicalName
+        self.errorSlot = errorSlot
+        self.rules = rules
+    }
+}
+
 /// Result of emitting an evaluated `OpenUILang.ElementNode` tree into Loom `.loom` source code.
 public struct LoomEmission: Sendable, Equatable {
     /// Complete UTF-8 `.loom` document source ready for `LoomCompiler.compile(..., trust: .untrusted)`.
@@ -24,6 +46,8 @@ public struct LoomEmission: Sendable, Equatable {
     public let actionPlans: [String: ActionPlan]
     /// Reactive OpenUI field bindings keyed by Loom state slot name.
     public let fieldBindings: [String: ReactiveAssign]
+    /// Spec §5.4 validation rules keyed by the validated field's Loom state slot.
+    public let fieldValidation: [String: OpenUILoomFieldValidation]
 
     public init(
         loomSource: String,
@@ -35,7 +59,8 @@ public struct LoomEmission: Sendable, Equatable {
         chartVisibleSlots: [String: [String]] = [:],
         chartRangeSlots: Set<String> = [],
         actionPlans: [String: ActionPlan] = [:],
-        fieldBindings: [String: ReactiveAssign] = [:]
+        fieldBindings: [String: ReactiveAssign] = [:],
+        fieldValidation: [String: OpenUILoomFieldValidation] = [:]
     ) {
         self.loomSource = loomSource
         self.componentCount = componentCount
@@ -47,6 +72,7 @@ public struct LoomEmission: Sendable, Equatable {
         self.chartRangeSlots = chartRangeSlots
         self.actionPlans = actionPlans
         self.fieldBindings = fieldBindings
+        self.fieldValidation = fieldValidation
     }
 }
 
@@ -130,7 +156,8 @@ public struct LoomEmitter {
             chartVisibleSlots: ctx.chartVisibleSlots,
             chartRangeSlots: ctx.chartRangeSlots,
             actionPlans: ctx.actionPlans,
-            fieldBindings: ctx.fieldBindings
+            fieldBindings: ctx.fieldBindings,
+            fieldValidation: ctx.fieldValidation
         )
     }
 
@@ -163,6 +190,7 @@ public struct LoomEmitter {
         var chartRangeSlots: Set<String> = []
         var actionPlans: [String: ActionPlan] = [:]
         var fieldBindings: [String: ReactiveAssign] = [:]
+        var fieldValidation: [String: OpenUILoomFieldValidation] = [:]
 
         mutating func chargeBytes(_ chunk: String) throws {
             emittedBytes += chunk.utf8.count
@@ -251,7 +279,7 @@ public struct LoomEmitter {
             let props = node.props
 
             switch node.typeName {
-            // MARK: Layout (12)
+            // MARK: Layout (13)
             case "Stack":
                 return try emitStack(node, props: props, depth: depth, indent: indent)
             case "Row":
@@ -262,6 +290,8 @@ public struct LoomEmitter {
                 return try emitGrid(node, props: props, depth: depth, indent: indent)
             case "Card":
                 return try emitCard(node, props: props, depth: depth, indent: indent)
+            case "Box":
+                return try emitBox(node, props: props, depth: depth, indent: indent)
             case "Tabs":
                 return try emitTabs(node, props: props, depth: depth, indent: indent)
             case "TabItem":
@@ -283,7 +313,7 @@ public struct LoomEmitter {
                 try chargeBytes(out)
                 return out
 
-            // MARK: Text & Display (12)
+            // MARK: Text & Display (15)
             case "Text", "TextContent":
                 return try emitText(props: props, pad: pad)
             case "Title":
@@ -298,8 +328,12 @@ public struct LoomEmitter {
                 return try emitBadgeOrTag(props: props, pad: pad, isBadge: node.typeName == "Badge")
             case "Callout":
                 return try emitCallout(props: props, pad: pad)
-            case "Image":
+            case "Image", "Photo":
                 return try emitImage(props: props, pad: pad)
+            case "Icon":
+                return try emitIcon(props: props, pad: pad)
+            case "Link":
+                return try emitLink(node, props: props, pad: pad)
             case "Code":
                 return try emitCode(props: props, pad: pad)
             case "Quote":
@@ -329,10 +363,10 @@ public struct LoomEmitter {
             case "Chart":
                 return try emitUnifiedChart(node, props: props, pad: pad)
 
-            // MARK: Forms & Interactive Actions (14)
+            // MARK: Forms & Interactive Actions (16)
             case "Form":
                 return try emitForm(node, props: props, depth: depth, indent: indent)
-            case "FormControl":
+            case "FormControl", "Field":
                 return try emitFormControl(node, props: props, depth: depth, indent: indent)
             case "Input":
                 return try emitInput(node, props: props, pad: pad, multiline: false)
@@ -359,6 +393,8 @@ public struct LoomEmitter {
                 return try emitSegmentedControl(node, props: props, pad: pad)
             case "Button":
                 return try emitButton(node, props: props, pad: pad)
+            case "IconButton":
+                return try emitIconButton(node, props: props, pad: pad)
             case "Buttons":
                 return try emitButtons(node, props: props, depth: depth, indent: indent)
 
@@ -552,6 +588,36 @@ public struct LoomEmitter {
             return "\(header)\(inner.joined(separator: "\n"))\(footer)"
         }
 
+        /// `Box(children, padding?, tone?)`: a padded surface container without a title (reference-library vocabulary).
+        private mutating func emitBox(_ node: ElementNode, props: PropObject, depth: Int, indent: Int) throws -> String {
+            let pad = String(repeating: " ", count: indent)
+            let padding = LoomEmitter.boundedInt(props["padding"]?.asDouble, fallback: 12, range: 0...128)
+            let tone = props["tone"]?.asString
+            let children = extractChildElements(props["children"])
+
+            var inner: [String] = []
+            for child in children {
+                inner.append(try emitNode(child, depth: depth + 1, indent: indent + 4))
+            }
+            if inner.isEmpty {
+                let empty = "\(pad)    Spacer()"
+                try chargeBytes(empty)
+                inner.append(empty)
+            }
+            let surface: String
+            if let tone, !tone.isEmpty {
+                let token = LoomEmitter.loomColorToken(tone)
+                surface = ".background(\(token), opacity: 0.10).border(\(token), 1, opacity: 0.28)"
+            } else {
+                surface = ".background(.surface).border(.separator, 1)"
+            }
+            let header = "\(pad)VStack(spacing: 10, alignment: .leading) {\n"
+            let footer = "\n\(pad)}.padding(\(padding)).fillWidth().cornerRadius(10)\(surface)"
+            try chargeBytes(header)
+            try chargeBytes(footer)
+            return "\(header)\(inner.joined(separator: "\n"))\(footer)"
+        }
+
         private mutating func emitTabs(_ node: ElementNode, props: PropObject, depth: Int, indent: Int) throws -> String {
             let pad = String(repeating: " ", count: indent)
             let items = extractChildElements(props["items"])
@@ -688,12 +754,27 @@ public struct LoomEmitter {
 
         // MARK: - Text & Display Emitters
 
+        /// Maps OpenUI `align` values to a Loom `.textAlign(...)` modifier; unknown or absent values emit nothing.
+        private static func textAlignModifier(_ raw: String?) -> String {
+            switch raw?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+            case "center", "middle":
+                return ".textAlign(.center).fillWidth()"
+            case "end", "trailing", "right":
+                return ".textAlign(.trailing).fillWidth()"
+            case "start", "leading", "left":
+                return ".textAlign(.leading)"
+            default:
+                return ""
+            }
+        }
+
         private mutating func emitText(props: PropObject, pad: String) throws -> String {
             let text = props["text"]?.asString ?? ""
             let variant = props["variant"]?.asString ?? props["size"]?.asString ?? "body"
             let fontStyle = LoomEmitter.loomFontToken(variant)
             let colorMod = props["color"]?.asString.map { ".color(\(LoomEmitter.loomColorToken($0)))" } ?? ".color(.text)"
-            let out = "\(pad)Text(\"\(LoomEmitter.escapeLoomString(text))\").font(\(fontStyle))\(colorMod)"
+            let alignMod = Self.textAlignModifier(props["align"]?.asString)
+            let out = "\(pad)Text(\"\(LoomEmitter.escapeLoomString(text))\").font(\(fontStyle))\(colorMod)\(alignMod)"
             try chargeBytes(out)
             return out
         }
@@ -709,7 +790,8 @@ public struct LoomEmitter {
             default: fontStyle = ".headline"
             }
             let colorMod = props["color"]?.asString.map { ".color(\(LoomEmitter.loomColorToken($0)))" } ?? ".color(.text)"
-            let out = "\(pad)Text(\"\(LoomEmitter.escapeLoomString(text))\").font(\(fontStyle))\(colorMod)"
+            let alignMod = Self.textAlignModifier(props["align"]?.asString)
+            let out = "\(pad)Text(\"\(LoomEmitter.escapeLoomString(text))\").font(\(fontStyle))\(colorMod)\(alignMod)"
             try chargeBytes(out)
             return out
         }
@@ -1035,6 +1117,29 @@ public struct LoomEmitter {
                 \(pad)}.padding(12).frame(height: \(boxHeight)).fillWidth().background(.surface).cornerRadius(10).border(.separator, 1)
                 """
             }
+            try chargeBytes(out)
+            return out
+        }
+
+        /// `Icon(name, color?, size?)`: SF Symbol / theme image under the same `.untrusted` plain-name rule as `Image`.
+        private mutating func emitIcon(props: PropObject, pad: String) throws -> String {
+            let rawName = props["name"]?.asString ?? ""
+            // Unknown or unsafe names degrade to a neutral symbol instead of an empty frame or a file lookup.
+            let name = LoomRuntimeLimits.isPlainImageName(rawName) ? rawName : "questionmark.circle"
+            let size = LoomEmitter.boundedInt(props["size"]?.asDouble, fallback: 20, range: 8...256)
+            let color = LoomEmitter.loomColorToken(props["color"]?.asString ?? "accent")
+            let out = "\(pad)Image(\"\(LoomEmitter.escapeLoomString(name))\").color(\(color)).frame(width: \(size), height: \(size)).accessibilityLabel(\"\(LoomEmitter.escapeLoomString(rawName))\")"
+            try chargeBytes(out)
+            return out
+        }
+
+        /// `Link(text, url)`: inline accent link routed through the same `open_url` allowlist as `@OpenUrl`.
+        private mutating func emitLink(_ node: ElementNode, props: PropObject, pad: String) throws -> String {
+            let text = props["text"]?.asString ?? props["url"]?.asString ?? ""
+            let url = props["url"]?.asString ?? ""
+            let linkID = nextID(prefix: "link", node: node)
+            let escURL = LoomEmitter.escapeLoomString(url)
+            let out = "\(pad)Text(\"\(LoomEmitter.escapeLoomString(text))\").font(.body).color(.accent).underline().cursor(\"pointingHand\").onTap { emit(\"\(OpenUILoomActionDecoder.actionEventName)\", \"open_url\", \"\(escURL)\") }.accessibilityLabel(\"\(LoomEmitter.escapeLoomString(text))\").id(\"\(linkID)\")"
             try chargeBytes(out)
             return out
         }
@@ -1547,7 +1652,50 @@ public struct LoomEmitter {
             }
             let out = "\(pad)TextField(\"\(LoomEmitter.escapeLoomString(placeholder))\", text: $\(slot))\(mods)"
             try chargeBytes(out)
-            return out
+            return try attachValidation(
+                to: out,
+                slot: slot,
+                logicalName: logicalName ?? props["value"]?.bindingValue?.target ?? fieldID,
+                rules: props["rules"],
+                pad: pad
+            )
+        }
+
+        /// Spec §5.4: when a field carries a non-empty `rules` object, declares an `<slot>_err`
+        /// state slot and renders the inline error text beneath the control. The host writes the
+        /// first failing message into the slot on submit and clears it once the field passes.
+        private mutating func attachValidation(
+            to controlSource: String,
+            slot: String,
+            logicalName: String,
+            rules: OpenUILang.PropValue?,
+            pad: String
+        ) throws -> String {
+            guard let rules, let rulesObject = rules.objectValue, !rulesObject.isEmpty else {
+                return controlSource
+            }
+            let errorSlot = "\(slot)_err"
+            try declareState(slotName: errorSlot, logicalName: nil, initialLiteral: "\"\"")
+            fieldValidation[slot] = OpenUILoomFieldValidation(
+                slot: slot,
+                logicalName: logicalName,
+                errorSlot: errorSlot,
+                rules: rules
+            )
+            let header = "\(pad)VStack(spacing: 4, alignment: .leading) {"
+            let errorLines = [
+                "\(pad)    if \(errorSlot) != \"\" {",
+                "\(pad)        Text(\(errorSlot)).font(.caption).color(.red).id(\"\(errorSlot)\")",
+                "\(pad)    }",
+                "\(pad)}.fillWidth()",
+            ]
+            try chargeBytes(header + "\n")
+            for line in errorLines { try chargeBytes(line + "\n") }
+            let indentedControl = controlSource
+                .split(separator: "\n", omittingEmptySubsequences: false)
+                .map { "    \($0)" }
+                .joined(separator: "\n")
+            return ([header, indentedControl] + errorLines).joined(separator: "\n")
         }
 
         private mutating func emitToggleControl(_ node: ElementNode, props: PropObject, pad: String, prefix: String) throws -> String {
@@ -1657,7 +1805,13 @@ public struct LoomEmitter {
                 try appendLine("\(pad)    Text(\"\(escLbl)\").font(.callout).color(\(slot) == \"\(escVal)\" ? .accentText : .text).padding(h: 12, v: 6).background(\(slot) == \"\(escVal)\" ? .accent : .surface).cornerRadius(8).border(.separator, 1).onTap { \(slot) = \"\(escVal)\" }.id(\"\(ctrlID)_\(idx)\")")
             }
             try appendLine("\(pad)}.fillWidth()")
-            return lines.joined(separator: "\n")
+            return try attachValidation(
+                to: lines.joined(separator: "\n"),
+                slot: slot,
+                logicalName: logicalName ?? props["value"]?.bindingValue?.target ?? ctrlID,
+                rules: props["rules"],
+                pad: pad
+            )
         }
 
         private mutating func emitRadioGroup(_ node: ElementNode, props: PropObject, pad: String) throws -> String {
@@ -1711,7 +1865,13 @@ public struct LoomEmitter {
                 try appendLine("\(pad)    }.padding(h: 8, v: 6).fillWidth().background(.surface).cornerRadius(8).onTap { \(slot) = \"\(escVal)\" }.id(\"\(ctrlID)_\(idx)\")")
             }
             try appendLine("\(pad)}.fillWidth()")
-            return lines.joined(separator: "\n")
+            return try attachValidation(
+                to: lines.joined(separator: "\n"),
+                slot: slot,
+                logicalName: logicalName ?? props["value"]?.bindingValue?.target ?? ctrlID,
+                rules: props["rules"],
+                pad: pad
+            )
         }
 
         private mutating func emitDatePicker(_ node: ElementNode, props: PropObject, pad: String) throws -> String {
@@ -1733,7 +1893,13 @@ public struct LoomEmitter {
             \(pad)}.fillWidth()
             """
             try chargeBytes(out)
-            return out
+            return try attachValidation(
+                to: out,
+                slot: slot,
+                logicalName: logicalName,
+                rules: props["rules"],
+                pad: pad
+            )
         }
 
         private mutating func emitSegmentedControl(_ node: ElementNode, props: PropObject, pad: String) throws -> String {
@@ -1777,7 +1943,46 @@ public struct LoomEmitter {
                 styleMods = ""
             }
             let bodyBlock = actionBody.isEmpty ? "{ }" : "{ \(actionBody) }"
-            let out = "\(pad)Button(\"\(LoomEmitter.escapeLoomString(label))\") \(bodyBlock)\(styleMods).id(\"\(btnID)\")"
+            let disabledMod = props["disabled"]?.asBool == true ? ".disabled(true)" : ""
+            let out = "\(pad)Button(\"\(LoomEmitter.escapeLoomString(label))\") \(bodyBlock)\(styleMods)\(disabledMod).id(\"\(btnID)\")"
+            try chargeBytes(out)
+            return out
+        }
+
+        /// `IconButton(icon, action?, label?, variant?)`: a compact `Button { Image + optional label }.onTap { ... }`.
+        private mutating func emitIconButton(_ node: ElementNode, props: PropObject, pad: String) throws -> String {
+            let rawIcon = props["icon"]?.asString ?? ""
+            let icon = LoomRuntimeLimits.isPlainImageName(rawIcon) ? rawIcon : "questionmark.circle"
+            let label = props["label"]?.asString ?? ""
+            let variant = (props["variant"]?.asString ?? "secondary").lowercased()
+            let btnID = nextID(prefix: "iconbtn", node: node)
+            let planID = "plan_\(btnID)"
+            let fallbackLabel = label.isEmpty ? rawIcon : label
+            let actionBody = emitActionBody(props["action"], planID: planID, fallbackLabel: fallbackLabel)
+
+            let (iconColor, styleMods): (String, String)
+            switch variant {
+            case "primary":
+                (iconColor, styleMods) = (".accentText", ".background(.accent)")
+            case "destructive", "danger":
+                (iconColor, styleMods) = (".white", ".background(.red)")
+            case "ghost", "link":
+                (iconColor, styleMods) = (".accent", ".background(.clear)")
+            default:
+                (iconColor, styleMods) = (".accent", ".background(.surface).border(.separator, 1)")
+            }
+
+            var lines: [String] = []
+            lines.append("\(pad)Button {")
+            lines.append("\(pad)    HStack(spacing: 6, alignment: .center) {")
+            lines.append("\(pad)        Image(\"\(LoomEmitter.escapeLoomString(icon))\").color(\(iconColor)).frame(width: 16, height: 16)")
+            if !label.isEmpty {
+                lines.append("\(pad)        Text(\"\(LoomEmitter.escapeLoomString(label))\").font(.callout).color(\(iconColor))")
+            }
+            lines.append("\(pad)    }.padding(h: 10, v: 6)")
+            let tapBlock = actionBody.isEmpty ? "" : ".onTap { \(actionBody) }"
+            lines.append("\(pad)}\(tapBlock)\(styleMods).cornerRadius(8).accessibilityLabel(\"\(LoomEmitter.escapeLoomString(fallbackLabel))\").id(\"\(btnID)\")")
+            let out = lines.joined(separator: "\n")
             try chargeBytes(out)
             return out
         }
@@ -1803,18 +2008,31 @@ public struct LoomEmitter {
 
         // MARK: - Action & State Helpers
 
+        /// Emits the Loom action body for a button.
+        ///
+        /// Every `@ToAssistant` (including the spec §6.3 default action of a button without an
+        /// `action` prop, which sends its label) is routed through a host-side `action_plan` so
+        /// `OpenUILoomStreamSession.executeActionPlan` can attach form values, run spec §5.4
+        /// validation, and apply `@Set`/`@Reset` steps in order. A lone `@OpenUrl` stays a direct
+        /// `open_url` emit because it carries no form state and is allowlisted at decode time.
         private mutating func emitActionBody(_ value: OpenUILang.PropValue?, planID: String, fallbackLabel: String) -> String {
-            guard let value else {
-                let esc = LoomEmitter.escapeLoomString(fallbackLabel)
-                return "emit(\"\(OpenUILoomActionDecoder.actionEventName)\", \"to_assistant\", \"\(esc)\", [:])"
+            let escPlanID = LoomEmitter.escapeLoomString(planID)
+            let planEmit = "emit(\"\(OpenUILoomActionDecoder.actionEventName)\", \"action_plan\", \"\(escPlanID)\")"
+
+            let isDefaultAction: Bool
+            if let value {
+                if case .null = value.kind { isDefaultAction = true } else { isDefaultAction = false }
+            } else {
+                isDefaultAction = true
+            }
+            if isDefaultAction {
+                actionPlans[planID] = ActionPlan(
+                    steps: [.continueConversation(message: LangText(fallbackLabel), context: nil)]
+                )
+                return planEmit
             }
 
-            if case .null = value.kind {
-                let esc = LoomEmitter.escapeLoomString(fallbackLabel)
-                return "emit(\"\(OpenUILoomActionDecoder.actionEventName)\", \"to_assistant\", \"\(esc)\", [:])"
-            }
-
-            guard case let .action(plan) = value.kind else {
+            guard let value, case let .action(plan) = value.kind else {
                 return ""
             }
 
@@ -1829,22 +2047,12 @@ public struct LoomEmitter {
 
             actionPlans[planID] = ActionPlan(steps: effectiveSteps)
 
-            if effectiveSteps.count == 1 {
-                switch effectiveSteps[0] {
-                case let .continueConversation(message, context):
-                    let msg = LoomEmitter.escapeLoomString(message.string)
-                    let ctxLit = context.map { LoomEmitter.loomLiteral(for: $0) } ?? "[:]"
-                    return "emit(\"\(OpenUILoomActionDecoder.actionEventName)\", \"to_assistant\", \"\(msg)\", \(ctxLit))"
-                case let .openURL(url):
-                    let esc = LoomEmitter.escapeLoomString(url.string)
-                    return "emit(\"\(OpenUILoomActionDecoder.actionEventName)\", \"open_url\", \"\(esc)\")"
-                default:
-                    break
-                }
+            if effectiveSteps.count == 1, case let .openURL(url) = effectiveSteps[0] {
+                let esc = LoomEmitter.escapeLoomString(url.string)
+                return "emit(\"\(OpenUILoomActionDecoder.actionEventName)\", \"open_url\", \"\(esc)\")"
             }
 
-            let escPlanID = LoomEmitter.escapeLoomString(planID)
-            return "emit(\"\(OpenUILoomActionDecoder.actionEventName)\", \"action_plan\", \"\(escPlanID)\")"
+            return planEmit
         }
 
         private mutating func resolveFieldSlot(

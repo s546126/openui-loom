@@ -1,4 +1,5 @@
 import Foundation
+import LoomCore
 import OpenUILoomCore
 import XCTest
 
@@ -233,5 +234,117 @@ final class StreamingResilienceTests: XCTestCase {
         XCTAssertNotNil(session.lastCommittedResult)
         XCTAssertEqual(session.phase, .finished)
         XCTAssertTrue(freshFinal.compiled?.loomSource.contains("Fresh after reset") == true)
+    }
+
+    // MARK: - Real-world LLM output shapes: prose + markdown fences, CRLF, mid-token chunking
+
+    func testProseWrappedMarkdownFenceStreamsTokenByTokenAndEqualsBatch() throws {
+        // Chat models routinely wrap the program in prose and a ```openui fence (spec §1.2 / §4.4).
+        let reply = """
+        Sure! Here is an interactive itinerary for your trip:
+
+        ```openui
+        $guests = 2
+        root = Stack([hero, picker, cta])
+        hero = Card("Kyoto Day Trip", [Markdown("Temples, **matcha**, and a river walk.")], "Nov 3")
+        picker = Slider($guests, 1, 6, 1, "Travelers", "guests")
+        cta = Button("Book it", Action([@ToAssistant("Book the Kyoto day trip")]), "primary")
+        ```
+
+        Let me know if you want a rainy-day alternative.
+        """
+        let compiler = OpenUILoomCompiler()
+        let batch = try compiler.compile(reply, title: "OpenUI Loom Stream")
+        XCTAssertTrue(batch.isCompleteAndValid, "batch errors: \(batch.openUIErrors)")
+        XCTAssertEqual(batch.componentCount, 5)
+        XCTAssertFalse(batch.loomSource.contains("Sure! Here is"), "prose outside the fence must never render")
+        XCTAssertFalse(batch.loomSource.contains("rainy-day"), "trailing prose must never render")
+
+        for chunkSize in [1, 7] {
+            let session = OpenUILoomStreamSession(minCompileIntervalMs: 0)
+            var idx = reply.startIndex
+            var sawPreview = false
+            while idx < reply.endIndex {
+                let next = reply.index(idx, offsetBy: chunkSize, limitedBy: reply.endIndex) ?? reply.endIndex
+                let update = session.push(String(reply[idx..<next]))
+                XCTAssertNil(update.transientError, "chunkSize=\(chunkSize): \(update.transientError ?? "")")
+                if update.compiled != nil { sawPreview = true }
+                idx = next
+            }
+            XCTAssertTrue(sawPreview, "chunkSize=\(chunkSize): expected intermediate previews while the fence streamed")
+            let final = session.finish()
+            let compiled = try XCTUnwrap(final.compiled, "chunkSize=\(chunkSize): \(final.transientError ?? "")")
+            XCTAssertEqual(session.phase, .finished)
+            XCTAssertEqual(compiled.componentCount, batch.componentCount, "chunkSize=\(chunkSize)")
+            XCTAssertEqual(compiled.stateSlotNames, batch.stateSlotNames, "chunkSize=\(chunkSize)")
+            XCTAssertEqual(compiled.loomSource, batch.loomSource, "chunkSize=\(chunkSize): streamed result must equal the batch parse")
+        }
+    }
+
+    func testCRLFLineEndingsAndTrailingPartialLineStreamLikeLF() throws {
+        let lf = "$n = 1\nroot = Stack([a, b])\na = Text(\"Alpha\")\nb = Metric(\"Count\", $n)\n"
+        let crlf = lf.replacingOccurrences(of: "\n", with: "\r\n")
+        let compiler = OpenUILoomCompiler()
+        let expected = try compiler.compile(lf)
+
+        let session = OpenUILoomStreamSession(minCompileIntervalMs: 0)
+        // Split so that one chunk ends on "\r" and the next starts with "\n".
+        let splitIndex = crlf.range(of: "\r\n")!.lowerBound
+        let head = String(crlf[..<crlf.index(after: splitIndex)])
+        let tail = String(crlf[crlf.index(after: splitIndex)...])
+        _ = session.push(head)
+        _ = session.push(tail)
+        let compiled = try XCTUnwrap(session.finish().compiled)
+        XCTAssertTrue(compiled.isCompleteAndValid)
+        XCTAssertEqual(compiled.componentCount, expected.componentCount)
+        XCTAssertEqual(compiled.stateSlotNames, expected.stateSlotNames)
+        XCTAssertFalse(compiled.loomSource.contains("\r"), "carriage returns must never reach the Loom source")
+    }
+
+    func testUserEditsAtEveryChunkBoundarySurviveStreamingOfTheInteractiveForm() throws {
+        // Streams the interactive form demo in 24-char chunks and simulates a user editing fields
+        // at *every* chunk boundary (typing, toggling, sliding). No edit may be lost or reverted.
+        let demo = OpenUILoomDemoScript.interactiveOnboardingForm
+        let session = OpenUILoomStreamSession(title: demo.title, minCompileIntervalMs: 0)
+        let edits: [String: Value] = [
+            "oui_s_projectName": .string("loom-judge-entry"),
+            "oui_s_maintainerEmail": .string("judge@openui.dev"),
+            "oui_s_strictSandbox": .bool(false),
+            "oui_s_maxNodes": .int(1300),
+            "oui_s_track": .string("library"),
+        ]
+
+        var applied: Set<String> = []
+        for chunk in demo.tokenChunks(chunkSize: 24) {
+            let update = session.push(chunk)
+            XCTAssertNil(update.transientError)
+            // Every intermediate preview must already reflect the edits made before this chunk.
+            if let preview = update.compiled {
+                for slot in applied {
+                    if let idx = preview.document.slot(named: slot) {
+                        XCTAssertEqual(preview.document.state[idx].initial, edits[slot], "slot \(slot) reverted mid-stream")
+                    }
+                }
+            }
+            // Edit each field as soon as its slot exists in the latest preview document.
+            if let doc = session.lastValidResult?.document {
+                for (slot, value) in edits where !applied.contains(slot) && doc.slot(named: slot) != nil {
+                    session.syncHostState([slot: value])
+                    applied.insert(slot)
+                }
+            }
+        }
+        XCTAssertEqual(applied, Set(edits.keys), "every edited slot must have appeared during the stream")
+
+        let final = try XCTUnwrap(session.finish().compiled)
+        XCTAssertTrue(final.isCompleteAndValid)
+        for (slot, value) in edits {
+            let idx = try XCTUnwrap(final.document.slot(named: slot), "missing \(slot)")
+            XCTAssertEqual(final.document.state[idx].initial, value, "final document lost edit for \(slot)")
+            XCTAssertEqual(session.preservedLoomState[slot], value)
+        }
+        // Untouched declared defaults stay pristine (`$publicMit = true`, `$gpuTier = "metal"`).
+        XCTAssertEqual(final.document.state[try XCTUnwrap(final.document.slot(named: "oui_s_publicMit"))].initial, .bool(true))
+        XCTAssertEqual(final.document.state[try XCTUnwrap(final.document.slot(named: "oui_s_gpuTier"))].initial, .string("metal"))
     }
 }
