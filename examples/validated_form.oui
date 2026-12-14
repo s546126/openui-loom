@@ -1,0 +1,27 @@
+// OpenUI Lang 1.0 spec §5.4 validation rules + reference-library vocabulary (Field, Box, Link).
+// The submit button is blocked, and inline errors are rendered natively, until every rule passes.
+// Compile:  swift run openui-loom-cli compile examples/validated_form.oui
+$email = ""
+$handle = ""
+$plan = ""
+$notes = ""
+root = Stack([intro, signup], "column", 14)
+
+intro = Box([Title("Create your account", 2), hint], 16, "info")
+hint = Markdown("Fields marked **\\*** are required. Rules are checked before `@ToAssistant` sends anything.")
+
+signup = Form("signup", [
+  Field("Email", emailInput, "We never share it", true),
+  Field("Handle", handleInput, "3-12 characters", true),
+  Field("Plan", planSelect, null, true),
+  Field("Notes", notesArea, "Optional"),
+  Row([submit, terms], 10)
+])
+
+emailInput = Input($email, "you@example.com", "email", "email", {required: true, email: true})
+handleInput = Input($handle, "@you", "text", "handle", {required: true, minLength: 3, maxLength: 12})
+planSelect = Select($plan, [SelectItem("free", "Free"), SelectItem("pro", "Pro")], "Choose a plan", "plan", {required: true})
+notesArea = TextArea($notes, "Anything else?", 3, "notes", {maxLength: 200})
+
+submit = Button("Create account", Action([@ToAssistant("Create my account", {form: "signup"})]), "primary")
+terms = Link("Terms of service", "https://openui.com/terms")

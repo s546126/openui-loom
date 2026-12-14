@@ -74,10 +74,16 @@ public enum OpenUILoomAction: Equatable, Sendable {
     case unsupported(kind: String, detail: String)
     /// Custom or fallback event emitted by the rendered UI.
     case custom(name: String, payload: [String: String])
+    /// A `@ToAssistant` submit was blocked because one or more form fields failed their
+    /// spec §5.4 `rules` (`errors` maps logical field names to the first failing message).
+    case validationFailed(message: String, errors: [String: String])
 
     /// Concise human-readable description for logs and demo telemetry.
     public var summary: String {
         switch self {
+        case let .validationFailed(message, errors):
+            let pairs = errors.keys.sorted().map { "\($0)=\(errors[$0] ?? "")" }.joined(separator: ", ")
+            return "validation_failed(\"\(message)\") | errors: {\(pairs)}"
         case let .toAssistant(message, context, formValues):
             var parts = ["@ToAssistant(\"\(message)\")"]
             if !formValues.isEmpty {
