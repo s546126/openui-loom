@@ -2219,6 +2219,23 @@ public struct LoomEmitter {
             return Double(days) * 86400.0
         }
 
+        /// Date-only chart labels ("Dec 8", "2026-12-08") name a calendar day, not an instant. Loom formats
+        /// chart X values in the rendering host's `TimeZone.current`, so a UTC-midnight anchor renders as the
+        /// previous day west of Greenwich (and UTC noon as the next day at UTC+12...+14). Anchor each day at
+        /// local noon of the host time zone so the axis always shows the labelled calendar day.
+        static func calendarDayAnchor(utcMidnight: Double) -> Double {
+            LoomEmitter.calendarDayAnchor(utcMidnight: utcMidnight, in: .current)
+        }
+
+        private static func parseRFC3339Instant(_ s: String) -> Double? {
+            let withFraction = ISO8601DateFormatter()
+            withFraction.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+            if let date = withFraction.date(from: s) { return date.timeIntervalSince1970 }
+            let plain = ISO8601DateFormatter()
+            plain.formatOptions = [.withInternetDateTime]
+            return plain.date(from: s)?.timeIntervalSince1970
+        }
+
         private static func parseASCIIInt(_ s: Substring) -> Int? {
             guard !s.isEmpty, s.utf8.count <= 9 else { return nil }
             var value = 0
@@ -2254,8 +2271,14 @@ public struct LoomEmitter {
                         if parts.count == 3, parts[0].count == 4, parts[1].count == 2, parts[2].count == 2,
                            let y = parseASCIIInt(parts[0]),
                            let m = parseASCIIInt(parts[1]),
-                           let d = parseASCIIInt(parts[2]) {
-                            return utcEpochSeconds(year: y, month: m, day: d)
+                           let d = parseASCIIInt(parts[2]),
+                           let dayStart = utcEpochSeconds(year: y, month: m, day: d) {
+                            // Full RFC 3339 instants keep their exact time; date-only labels (or times we
+                            // cannot parse strictly) denote a calendar day and are anchored at local noon.
+                            if !remainder.isEmpty, let instant = parseRFC3339Instant(trimmed) {
+                                return instant
+                            }
+                            return calendarDayAnchor(utcMidnight: dayStart)
                         }
                     }
                 }
@@ -2274,7 +2297,7 @@ public struct LoomEmitter {
                     } else {
                         year = defaultYear
                     }
-                    return utcEpochSeconds(year: year, month: month, day: day)
+                    return utcEpochSeconds(year: year, month: month, day: day).map { calendarDayAnchor(utcMidnight: $0) }
                 }
 
                 return nil
@@ -2298,6 +2321,14 @@ public struct LoomEmitter {
     }
 
     // MARK: - Static Utilities
+
+    /// Maps the UTC-midnight epoch of a calendar day to local noon of that day in `timeZone`, so Loom's
+    /// chart axis (formatted in the rendering host's `TimeZone.current`) shows the labelled day.
+    public static func calendarDayAnchor(utcMidnight: Double, in timeZone: TimeZone) -> Double {
+        let utcNoon = utcMidnight + 12 * 3600
+        let offset = timeZone.secondsFromGMT(for: Date(timeIntervalSince1970: utcNoon))
+        return utcNoon - Double(offset)
+    }
 
     /// Maps an OpenUI `$name` state variable to a valid, collision-free, losslessly encoded Loom `state` slot name.
     public static func stateSlotName(for openUIStateName: String) -> String {

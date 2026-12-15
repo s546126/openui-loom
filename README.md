@@ -18,13 +18,14 @@ Built for **Burn The Chat** (OpenUI Buildathon, Renderer / Firestarter track).
 | :--- | :--- | :--- |
 | **Spec coverage** | All **59/59** official OpenUI Lang 1.0 conformance fixtures run end to end (parse → emit → `LoomCompiler.compile(trust: .untrusted)`). 55 components, including the reference-library vocabulary (`Icon`, `Link`, `Photo`, `Box`, `Field`, `IconButton`). Spec §5.4 **validation rules** render native inline errors and gate `@ToAssistant`. Spec §6.3 one-action shorthand, default button action, `@Set` / `@Reset` / `@OpenUrl`, form scoping, pristine-aware state. | [`Sources/OpenUILoomCore/LoomEmitter.swift`](Sources/OpenUILoomCore/LoomEmitter.swift), [`Tests/OpenUILoomTests/OpenUIConformanceFixturesTests.swift`](Tests/OpenUILoomTests/OpenUIConformanceFixturesTests.swift) |
 | **Streaming quality** | Incremental `StreamParser` → `.loom` recompile per chunk with debounce, unclosed string/bracket tolerance, prose + ```` ```openui ```` fence extraction, CRLF, and **byte-for-byte equality with the batch parse** at stream end. User edits (typing, toggles, sliders, tabs) survive every frame via Loom `$` state slots; keyboard focus and IME composition are protected while a text field is active. | [`Sources/OpenUILoomCore/OpenUILoomStreamSession.swift`](Sources/OpenUILoomCore/OpenUILoomStreamSession.swift), [`Sources/OpenUILoom/OpenUILoomView.swift`](Sources/OpenUILoom/OpenUILoomView.swift), [`Tests/OpenUILoomTests/StreamingResilienceTests.swift`](Tests/OpenUILoomTests/StreamingResilienceTests.swift) |
-| **The code** | Zero explicit `unsafe` Swift in first-party sources and tests. Trust level is a read-only `.untrusted` constant, not a setting. Hard caps on bytes, nodes, depth, slots, chart points, table cells and action steps before Loom runs a single frame. Strict `http` / `https` / `mailto` URL allowlist. Portable core: the compiler, CLI and 42 unit tests build and pass on **Linux** too. | [`Sources/OpenUILoomCore/OpenUILoomSandbox.swift`](Sources/OpenUILoomCore/OpenUILoomSandbox.swift), [`Tests/OpenUILoomTests/SandboxSecurityTests.swift`](Tests/OpenUILoomTests/SandboxSecurityTests.swift) |
+| **The code** | Zero explicit `unsafe` Swift in first-party sources and tests. Trust level is a read-only `.untrusted` constant, not a setting. Hard caps on bytes, nodes, depth, slots, chart points, table cells and action steps before Loom runs a single frame. One shared URL policy: absolute `http` / `https` only, no embedded credentials; `mailto` only when the host opts in. Every first-party target builds in Swift 6 language mode. Portable core: the compiler, CLI and portable unit tests build and pass on **Linux** too. | [`Sources/OpenUILoomCore/OpenUILoomSandbox.swift`](Sources/OpenUILoomCore/OpenUILoomSandbox.swift), [`Tests/OpenUILoomTests/SandboxSecurityTests.swift`](Tests/OpenUILoomTests/SandboxSecurityTests.swift) |
 
 ## Quick start (zero API key)
 
 ### Requirements
 - macOS 14+ for the renderer (`OpenUILoom`), the demo app and the UI tests.
-- Swift 6.4+ (required by upstream `OpenUILang`). `OpenUILoomCore`, `openui-loom-cli` and `OpenUILoomTests` also build on Linux with the same toolchain.
+- Swift 6.4+ (required by upstream `OpenUILang`). All first-party targets use Swift 6 language mode (`.swiftLanguageMode(.v6)`) with no `@preconcurrency` / `@unchecked Sendable` escapes.
+- macOS builds compile Loom's `LoomUI` Metal shader, so Xcode's Metal Toolchain component must be installed (`xcodebuild -downloadComponent MetalToolchain`). `OpenUILoomCore`, `openui-loom-cli` and `OpenUILoomTests` also build on Linux with the same toolchain.
 
 ### 1. Run the native macOS demo
 
@@ -48,7 +49,7 @@ Toolbar: playback speed (`0.5x` … `Instant`), light / dark theme, and a live i
 swift run openui-loom-cli compile examples/validated_form.oui        # prints the generated .loom source
 swift run openui-loom-cli compile examples/hello.oui --out hello.loom
 swift run openui-loom-cli bench-stream --chunk-size 16              # P50 / P95 per-chunk compile latency
-swift test                                                          # 42 portable tests (+4 macOS UI tests on a Mac)
+swift test                                                          # 46 portable tests (+4 macOS UI tests on a Mac)
 ```
 
 ### 3. Optional: stream from a live model
@@ -74,7 +75,7 @@ loomView.onAction = { action in
     case let .toAssistant(message, context, formValues):
         print("To assistant:", message, context, formValues)
     case let .openURL(url):
-        print("Open URL:", url)                  // already allowlisted (http / https / mailto)
+        print("Open URL:", url)                  // already allowlisted (http / https; mailto only if the host opted in)
     case let .validationFailed(message, errors):
         print("Blocked \(message):", errors)     // spec §5.4 rules failed; inline errors are already shown
     default:
@@ -169,7 +170,7 @@ Charts compile to Loom's GPU-accelerated `Chart(...)`, `ChartPreview(...)`, `Cha
 - `OpenUILoomSandboxPolicy.trust` is a read-only computed property pinned to `.untrusted`; there is no API to raise it. The live `LoomRuntime.trust` is reported in telemetry on every frame.
 - `.untrusted` blocks custom Metal `shader` blocks, named SVG file access and non-public library functions at compile time.
 - Caps enforced before compilation: source bytes, emitted bytes, component nodes, nesting depth, state slots, collection items, chart series and points, table cells, select options, action steps.
-- `@OpenUrl`, `Link` and Markdown links pass through one allowlist (`http`, `https`, `mailto`; control characters rejected). Everything else is reported as `blocked_url`.
+- `@OpenUrl`, `Link`, Markdown links and host-executed action plans pass through one URL policy: absolute `http` / `https` only; control characters, embedded credentials (`https://trusted@evil.example`) and protocol-relative URLs are rejected. `mailto` is accepted only when the host opts in with `OpenUILoomSandboxPolicy(allowsMailtoURLs: true)`. Everything else is reported as `blocked_url`.
 - Secret inputs (`type: "password"`, `"secret"`, `"otp"`, `"pin"`) never bind to a state slot, are never exported with form values and never carry validation rules.
 - Zero explicit `unsafe` Swift (`Unsafe*`, `withUnsafe*`, `unsafeBitCast`, `Unmanaged`, `nonisolated(unsafe)`) in `Sources/` and `Tests/`; concurrency uses `Sendable` value types, `@MainActor` hosts and `OSAllocatedUnfairLock` / `Mutex`.
 
@@ -177,14 +178,12 @@ Charts compile to Loom's GPU-accelerated `Chart(...)`, `ChartPreview(...)`, `Cha
 
 | Environment | Command | Result |
 | :--- | :--- | :--- |
-| Linux, Debian 13, Swift 6.4.3 (this branch) | `swift build --build-tests` | PASS, 0 first-party warnings |
-| Linux, Debian 13, Swift 6.4.3 (this branch) | `swift test` (portable `OpenUILoomTests`) | **42 / 42 PASS** |
-| Linux, Debian 13, Swift 6.4.3 (this branch) | `swift run openui-loom-cli compile examples/*.oui` | PASS, 0 OpenUI errors, 0 Loom warnings |
-| Apple Silicon Mac mini (Apple M6, macOS 27.0.1, Swift 6.4.2), `main` @ `3ce2518` | `swift build`, `swift build -c release` | PASS, 0 errors, 0 warnings |
-| Apple Silicon Mac mini, `main` @ `3ce2518` | `swift test` | 40 / 40 PASS (36 portable + 4 `OpenUILoomUITests`: focus protection, chart state refresh, SSE cancellation isolation, safe placeholder) |
-| Apple Silicon Mac mini, `main` @ `3ce2518` | `./scripts/verify-loomc.sh` | PASS: `loomc check`, `loomc test` (3/3) and `loomc shot --all` (15 PNGs) at `--trust untrusted` |
-
-The macOS rows were recorded on `main`; re-running them on this branch is tracked in the pull request checklist.
+| Linux, Debian 13, Swift 6.4.3, `main` @ `f1110fe` | `swift build --build-tests` | PASS, 0 first-party warnings |
+| Linux, Debian 13, Swift 6.4.3, `main` @ `f1110fe` | `swift test` (portable `OpenUILoomTests`) | **42 / 42 PASS** |
+| Linux, Debian 13, Swift 6.4.3, `main` @ `f1110fe` | `swift run openui-loom-cli compile examples/*.oui` | PASS, 0 OpenUI errors, 0 Loom warnings |
+| Apple Silicon Mac mini (Apple M6, macOS 27.0.1, Xcode 27.3, Swift 6.4.4), Swift 6 language mode | `swift build`, `swift build -c release` | PASS, 0 errors, 0 first-party warnings |
+| Apple Silicon Mac mini, Swift 6 language mode | `swift test` | **50 / 50 PASS** (46 portable `OpenUILoomTests` + 4 `OpenUILoomUITests`: focus protection, chart state refresh, SSE cancellation isolation, safe placeholder) |
+| Apple Silicon Mac mini | `./scripts/verify-loomc.sh` | PASS: `loomc check` (0 errors, 0 warnings), `loomc test` (3/3, button events asserted with exact `args:`) and `loomc shot --all` (15 PNGs) at `--trust untrusted` |
 
 ### Streaming compile latency (`bench-stream`, Mac mini, `main` @ `3ce2518`)
 

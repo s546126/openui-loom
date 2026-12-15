@@ -92,11 +92,11 @@ public struct OpenUILoomDemoScript: Sendable, Identifiable {
         $activeTab = 0
         root = Stack([topBar, kpiGrid, mainTabs], "column", 14)
 
-        topBar = Card("OpenUI-Loom Telemetry", [topBadges], "Real-time Core Animation + Metal engine metrics", "info")
+        topBar = Card("OpenUI-Loom Telemetry (sample data)", [topBadges], "Illustrative mock metrics for the demo, not live measurements; run `openui-loom-cli bench-stream` for real numbers", "info")
         topBadges = Row([tb1, tb2, tb3], 8, null, true)
         tb1 = Badge("Sandbox: .untrusted", "green")
-        tb2 = Badge("60 fps Core Animation", "accent")
-        tb3 = Tag("Zero unsafe Swift", "purple")
+        tb2 = Badge("Native Core Animation", "accent")
+        tb3 = Tag("No explicit unsafe Swift", "purple")
 
         kpiGrid = Grid([k1, k2, k3], 3, 10)
         k1 = Metric("Active Sessions", "14,820", "+18.4% WoW", "green")

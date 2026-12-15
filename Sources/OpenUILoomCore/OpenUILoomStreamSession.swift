@@ -318,7 +318,10 @@ public final class OpenUILoomStreamSession {
                 )
 
             case let .openURL(url):
-                if let valid = OpenUILoomURLPolicy.validatedURL(url.string) {
+                if let valid = OpenUILoomURLPolicy.validatedURL(
+                    url.string,
+                    allowMailto: compiler.policy.allowsMailtoURLs
+                ) {
                     actions.append(.openURL(url: valid.absoluteString))
                 } else {
                     actions.append(

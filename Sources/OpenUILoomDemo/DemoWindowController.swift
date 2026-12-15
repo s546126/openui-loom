@@ -259,7 +259,10 @@ final class DemoWindowController: NSWindowController {
             let safeSummary = Self.redactedSummary(for: action)
             self.actionLog.append("[\(timestamp)] \(safeSummary)")
             if case let .openURL(urlString) = action,
-               let url = OpenUILoomURLPolicy.validatedURL(urlString) {
+               let url = OpenUILoomURLPolicy.validatedURL(
+                   urlString,
+                   allowMailto: self.openUILoomView.policy.allowsMailtoURLs
+               ) {
                 NSWorkspace.shared.open(url)
             }
             if self.inspectorTabs.selectedSegment == 2 {

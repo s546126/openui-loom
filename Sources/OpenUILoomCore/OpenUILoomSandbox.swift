@@ -1,5 +1,5 @@
 import Foundation
-@preconcurrency import LoomCore
+import LoomCore
 
 /// Security sandbox policy for compiling and running AI-generated OpenUI Lang documents on Loom.
 ///
@@ -35,6 +35,9 @@ public struct OpenUILoomSandboxPolicy: Sendable, Equatable {
     public let maxSelectOptions: Int
     /// Maximum number of steps permitted in a single action plan.
     public let maxActionSteps: Int
+    /// Whether `mailto:` links/actions may reach the host. Off by default: only absolute
+    /// `http`/`https` URLs pass `OpenUILoomURLPolicy` unless the host explicitly opts in here.
+    public let allowsMailtoURLs: Bool
 
     /// Maximum Loom elements allowed for the rendered document, derived from `maxComponentNodes`.
     public var maximumLoomElements: Int {
@@ -52,7 +55,8 @@ public struct OpenUILoomSandboxPolicy: Sendable, Equatable {
         maxChartPointsPerSeries: Int = 512,
         maxTableCells: Int = 4_000,
         maxSelectOptions: Int = 100,
-        maxActionSteps: Int = 32
+        maxActionSteps: Int = 32,
+        allowsMailtoURLs: Bool = false
     ) {
         self.maxSourceBytes = max(1, min(maxSourceBytes, LoomRuntimeLimits.sourceBytes))
         self.maxEmittedLoomBytes = max(1, min(maxEmittedLoomBytes, LoomRuntimeLimits.sourceBytes))
@@ -65,6 +69,7 @@ public struct OpenUILoomSandboxPolicy: Sendable, Equatable {
         self.maxTableCells = max(1, min(maxTableCells, 20_000))
         self.maxSelectOptions = max(1, min(maxSelectOptions, 500))
         self.maxActionSteps = max(1, min(maxActionSteps, 128))
+        self.allowsMailtoURLs = allowsMailtoURLs
     }
 
     /// Strict default sandbox policy for untrusted LLM output.
