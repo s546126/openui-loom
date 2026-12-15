@@ -595,6 +595,18 @@ final class SandboxSecurityTests: XCTestCase {
             .count - 1
         XCTAssertEqual(onLinkCount, routedCount, "Every onLink handler must emit the policy-checked openui_link event")
 
+        // The reference-library `Link` component routes through the same `open_url` decode path.
+        let linkResult = try compiler.compile("root = Stack([Link(\"Bad\", \"javascript:alert(1)\"), Link(\"Mail\", \"mailto:a@b.c\")])")
+        XCTAssertTrue(linkResult.loomSource.contains("emit(\"\(OpenUILoomActionDecoder.actionEventName)\", \"open_url\", \"javascript:alert(1)\")"))
+        XCTAssertEqual(
+            OpenUILoomActionDecoder.decode(
+                eventName: OpenUILoomActionDecoder.actionEventName,
+                args: [.string("open_url"), .string("mailto:a@b.c")]
+            ),
+            .custom(name: "blocked_url", payload: ["url": "mailto:a@b.c", "reason": "disallowed_scheme"]),
+            "Link to mailto must be blocked unless the host opts in"
+        )
+
         // The emitted handler must decode through the shared policy: unsafe link targets never become `.openURL`.
         for bad in ["javascript:alert(1)", "file:///etc/passwd", "mailto:a@b.c"] {
             let decoded = OpenUILoomActionDecoder.decode(

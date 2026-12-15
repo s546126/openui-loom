@@ -146,7 +146,7 @@ private func makeLoomTest(for demo: OpenUILoomDemoScript) -> String {
             expect(element("btn_bookBtn").exists)
             scroll(100000)
             tap("btn_bookBtn")
-            expectEvent("openui_action", args: ["to_assistant", "Book the Tokyo Weekend itinerary with my selected traveler count and Suica option", ["city": "Tokyo", "tier": "express"]], count: 1)
+            expectEvent("openui_action", args: ["action_plan", "plan_btn_bookBtn"], count: 1)
         }
         """
     case "metrics_dashboard":
@@ -168,7 +168,7 @@ private func makeLoomTest(for demo: OpenUILoomDemoScript) -> String {
             expect(state("oui_s_maintainerEmail") == "judge@openui.dev")
             scroll(100000)
             tap("btn_submitBtn")
-            expectEvent("openui_action", args: ["to_assistant", "Review and submit my Burn The Chat OpenUI Buildathon entry", ["event": "burn-the-chat-2026"]], count: 1)
+            expectEvent("openui_action", args: ["action_plan", "plan_btn_submitBtn"], count: 1)
         }
         """
     default:
