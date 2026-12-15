@@ -2,7 +2,7 @@
 import AppKit
 import Foundation
 import LoomCompiler
-@preconcurrency import LoomCore
+import LoomCore
 import LoomUI
 import OpenUILang
 import OpenUILoomCore
@@ -562,7 +562,8 @@ public final class OpenUILoomView: NSView {
             fieldSlotToName: mapping,
             excludedSecretSlots: secrets,
             allowedFormSlots: allowedFormSlots,
-            isStreaming: isCurrentlyStreaming
+            isStreaming: isCurrentlyStreaming,
+            allowMailto: policy.allowsMailtoURLs
         ) {
             onAction?(action)
         }

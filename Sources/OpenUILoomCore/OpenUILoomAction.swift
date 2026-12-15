@@ -1,17 +1,25 @@
 import Foundation
-@preconcurrency import LoomCore
+import LoomCore
 
-/// Strict URL allowlist policy for untrusted links and `@OpenUrl` actions.
+/// Strict URL allowlist policy shared by Markdown `onLink`, `@OpenUrl` button actions, and
+/// host-executed action plans.
+///
+/// Mirrors upstream OpenUI runtime semantics: only absolute `http`/`https` Web URLs are accepted by
+/// default. `mailto:` is opt-in and must be explicitly authorized by the host
+/// (`OpenUILoomSandboxPolicy.allowsMailtoURLs`), because it launches an external application.
 public enum OpenUILoomURLPolicy {
-    /// Allowed URL schemes (matched case-insensitively).
-    public static let allowedSchemes: Set<String> = ["http", "https", "mailto"]
+    /// Schemes accepted by default (matched case-insensitively).
+    public static let allowedSchemes: Set<String> = ["http", "https"]
+    /// Schemes that are only accepted when the host explicitly opts in.
+    public static let hostOptInSchemes: Set<String> = ["mailto"]
 
     /// Validates a raw URL string against the untrusted URL policy.
     ///
-    /// Rejects control characters, empty/relative URLs, non-allowlisted schemes
-    /// (such as `javascript:`, `file:`, `data:`), `http`/`https` URLs without a host,
-    /// and `mailto:` URLs without a recipient/resource specifier.
-    public static func validatedURL(_ raw: String) -> URL? {
+    /// Rejects control characters, empty/relative/protocol-relative URLs, non-allowlisted schemes
+    /// (such as `javascript:`, `file:`, `data:`), `http`/`https` URLs without a host or carrying
+    /// embedded credentials (`https://trusted@evil.example`), and — unless `allowMailto` is `true` —
+    /// every `mailto:` URL. Opted-in `mailto:` URLs still require a recipient.
+    public static func validatedURL(_ raw: String, allowMailto: Bool = false) -> URL? {
         // Reject any C0, DEL, or C1 control characters before parsing to prevent
         // scheme-smuggling or header-injection parser differentials.
         guard !raw.unicodeScalars.contains(where: {
@@ -24,21 +32,25 @@ public enum OpenUILoomURLPolicy {
         guard !trimmed.isEmpty else { return nil }
 
         guard let url = URL(string: trimmed),
-              let scheme = url.scheme?.lowercased(),
-              allowedSchemes.contains(scheme)
+              let scheme = url.scheme?.lowercased()
         else {
             return nil
         }
 
         switch scheme {
         case "http", "https":
-            guard let host = url.host, !host.isEmpty else {
+            guard let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
+                  let host = components.host, !host.isEmpty,
+                  components.user == nil, components.password == nil
+            else {
                 return nil
             }
             return url
 
         case "mailto":
-            guard let components = URLComponents(url: url, resolvingAgainstBaseURL: false) else {
+            guard allowMailto,
+                  let components = URLComponents(url: url, resolvingAgainstBaseURL: false)
+            else {
                 return nil
             }
             let recipient = components.path.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -53,8 +65,8 @@ public enum OpenUILoomURLPolicy {
     }
 
     /// Returns `true` if `raw` is permitted by `OpenUILoomURLPolicy`.
-    public static func isAllowed(_ raw: String) -> Bool {
-        validatedURL(raw) != nil
+    public static func isAllowed(_ raw: String, allowMailto: Bool = false) -> Bool {
+        validatedURL(raw, allowMailto: allowMailto) != nil
     }
 }
 
@@ -126,14 +138,15 @@ public enum OpenUILoomActionDecoder {
         fieldSlotToName: [String: String] = [:],
         excludedSecretSlots: Set<String> = [],
         allowedFormSlots: Set<String>? = nil,
-        isStreaming: Bool = false
+        isStreaming: Bool = false,
+        allowMailto: Bool = false
     ) -> OpenUILoomAction? {
         if eventName == linkEventName {
             if isStreaming {
                 return nil
             }
             let raw = args.first?.asString ?? args.first?.text ?? ""
-            if let valid = OpenUILoomURLPolicy.validatedURL(raw) {
+            if let valid = OpenUILoomURLPolicy.validatedURL(raw, allowMailto: allowMailto) {
                 return .openURL(url: valid.absoluteString)
             }
             return .custom(
@@ -161,7 +174,7 @@ public enum OpenUILoomActionDecoder {
 
             case "open_url":
                 let raw = args.count > 1 ? (args[1].asString ?? args[1].text) : ""
-                if let valid = OpenUILoomURLPolicy.validatedURL(raw) {
+                if let valid = OpenUILoomURLPolicy.validatedURL(raw, allowMailto: allowMailto) {
                     return .openURL(url: valid.absoluteString)
                 }
                 return .custom(

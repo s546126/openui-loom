@@ -13,7 +13,7 @@ import XCTest
 /// - Streaming byte limit enforced before buffer append (including multi-byte UTF-8 boundaries) plus emitter structural caps.
 /// - Bounded numeric conversions and `PieChart` normalization without overflow or zero-truncation.
 /// - Secret/password input isolation across emission, action decoding, and cross-frame streaming transitions.
-/// - Strict URL allowlist policy and streaming link suppression.
+/// - Strict http/https URL allowlist (mailto host opt-in), Markdown onLink routing, action-plan URL policy, and streaming link suppression.
 /// - Component node limit and remote image URL sandboxing.
 final class SandboxSecurityTests: XCTestCase {
     func testDefaultPolicyIsStrictlyUntrusted() {
@@ -140,6 +140,19 @@ final class SandboxSecurityTests: XCTestCase {
         XCTAssertFalse(result.document.nodes.isEmpty)
         XCTAssertFalse(result.loomSource.contains("emit("), "Color injection must never inject emit() statements")
         XCTAssertTrue(result.document.actions.isEmpty, "Color injection must never inject Loom actions")
+
+        // PieChart / Sparkline / Chart series colors are interpolated into data literals: every emitted
+        // `"color"` / `"darkColor"` value must be a strictly validated hex literal (malicious input -> palette fallback).
+        var emittedColors: [String] = []
+        for key in ["\"color\": \"", "\"darkColor\": \""] {
+            for tail in result.loomSource.components(separatedBy: key).dropFirst() {
+                emittedColors.append(String(tail.prefix { $0 != "\"" }))
+            }
+        }
+        XCTAssertGreaterThanOrEqual(emittedColors.count, 4, "PieChart, Sparkline and BarChart colors must all be emitted")
+        for color in emittedColors {
+            XCTAssertNotNil(LoomEmitter.validatedHexColor(color), "Emitted chart color must be strict hex, got \(color.debugDescription)")
+        }
     }
 
     func testLoomReservedControlCharsAndCarriageReturnEscaped() throws {
@@ -469,7 +482,7 @@ final class SandboxSecurityTests: XCTestCase {
         let allowedURLs = [
             "https://openui.com",
             "http://example.com",
-            "mailto:judge@openui.dev",
+            "HTTPS://OpenUI.com/path?q=1",
         ]
         for url in allowedURLs {
             XCTAssertTrue(OpenUILoomURLPolicy.isAllowed(url), "Expected URL to be allowed: \(url)")
@@ -489,13 +502,27 @@ final class SandboxSecurityTests: XCTestCase {
 
         let blockedURLs = [
             "javascript:alert(1)",
+            "JavaScript:alert(1)",
             "file:///etc/passwd",
             "data:text/html,hi",
+            "vbscript:msgbox(1)",
+            "ftp://example.com/x",
             "/admin",
+            "//evil.example/path",
+            "openui.com",
+            "https://",
+            "https:///nohost",
+            "https://openui.com@evil.example/",
+            "https://user:pass@evil.example/",
+            "https://openui.com\u{0000}.evil.example",
+            "https://openui.com\n",
+            "mailto:judge@openui.dev",
+            "MAILTO:judge@openui.dev",
             "",
+            "   ",
         ]
         for badURL in blockedURLs {
-            XCTAssertFalse(OpenUILoomURLPolicy.isAllowed(badURL), "Expected URL to be blocked: \(badURL)")
+            XCTAssertFalse(OpenUILoomURLPolicy.isAllowed(badURL), "Expected URL to be blocked: \(badURL.debugDescription)")
             let expectedBlocked = OpenUILoomAction.custom(
                 name: "blocked_url",
                 payload: [
@@ -508,14 +535,28 @@ final class SandboxSecurityTests: XCTestCase {
                 eventName: OpenUILoomActionDecoder.actionEventName,
                 args: [.string("open_url"), .string(badURL)]
             )
-            XCTAssertEqual(openAction, expectedBlocked, "open_url must block \(badURL)")
+            XCTAssertEqual(openAction, expectedBlocked, "open_url must block \(badURL.debugDescription)")
 
             let linkAction = OpenUILoomActionDecoder.decode(
                 eventName: OpenUILoomActionDecoder.linkEventName,
                 args: [.string(badURL)]
             )
-            XCTAssertEqual(linkAction, expectedBlocked, "openui_link must block \(badURL)")
+            XCTAssertEqual(linkAction, expectedBlocked, "openui_link must block \(badURL.debugDescription)")
         }
+
+        // `mailto:` is host opt-in only: allowed solely when explicitly authorized, and still needs a recipient.
+        XCTAssertFalse(OpenUILoomSandboxPolicy.strictUntrusted.allowsMailtoURLs)
+        XCTAssertTrue(OpenUILoomURLPolicy.isAllowed("mailto:judge@openui.dev", allowMailto: true))
+        XCTAssertFalse(OpenUILoomURLPolicy.isAllowed("mailto:", allowMailto: true))
+        XCTAssertFalse(OpenUILoomURLPolicy.isAllowed("javascript:alert(1)", allowMailto: true))
+        XCTAssertEqual(
+            OpenUILoomActionDecoder.decode(
+                eventName: OpenUILoomActionDecoder.actionEventName,
+                args: [.string("open_url"), .string("mailto:judge@openui.dev")],
+                allowMailto: true
+            ),
+            .openURL(url: "mailto:judge@openui.dev")
+        )
 
         // Links clicked while streaming must be suppressed.
         XCTAssertNil(
@@ -532,6 +573,66 @@ final class SandboxSecurityTests: XCTestCase {
                 isStreaming: true
             )
         )
+    }
+
+    /// Every Markdown block that renders links must route `onLink` through the shared
+    /// `openui_link` event (and therefore `OpenUILoomURLPolicy`) — never a raw host open.
+    func testMarkdownOnLinkRoutesThroughSharedURLPolicy() throws {
+        let compiler = OpenUILoomCompiler(policy: .strictUntrusted)
+        let src = """
+        root = Stack([
+          Markdown("Plain [safe](https://openui.com) and [bad](javascript:alert(1))"),
+          Markdown("# Heading\\n\\n- item [x](file:///etc/passwd)\\n\\n> quote [m](mailto:a@b.c)\\n\\nTail [t](https://openui.com)")
+        ])
+        """
+        let result = try compiler.compile(src)
+        XCTAssertTrue(result.sandboxStatus.isUntrusted)
+
+        let onLinkCount = result.loomSource.components(separatedBy: ".onLink {").count - 1
+        XCTAssertGreaterThan(onLinkCount, 0, "Markdown text must wire onLink")
+        let routedCount = result.loomSource
+            .components(separatedBy: ".onLink { emit(\"\(OpenUILoomActionDecoder.linkEventName)\", url) }")
+            .count - 1
+        XCTAssertEqual(onLinkCount, routedCount, "Every onLink handler must emit the policy-checked openui_link event")
+
+        // The emitted handler must decode through the shared policy: unsafe link targets never become `.openURL`.
+        for bad in ["javascript:alert(1)", "file:///etc/passwd", "mailto:a@b.c"] {
+            let decoded = OpenUILoomActionDecoder.decode(
+                eventName: OpenUILoomActionDecoder.linkEventName,
+                args: [.string(bad)]
+            )
+            if case .openURL = decoded {
+                XCTFail("Markdown link \(bad) must be blocked by OpenUILoomURLPolicy")
+            }
+        }
+    }
+
+    /// Multi-step action plans executed host-side must apply the same URL policy as single-step buttons,
+    /// and an explicitly empty `Action([])` must remain a no-op (never fall back to `@ToAssistant`).
+    func testActionPlanOpenUrlUsesSharedPolicyAndEmptyActionIsNoop() throws {
+        let src = """
+        $n = 0
+        root = Stack([badBtn, goodBtn, emptyBtn])
+        badBtn = Button("Bad", Action([@Set($n, 1), @OpenUrl("javascript:alert(1)")]))
+        goodBtn = Button("Good", Action([@Set($n, 2), @OpenUrl("https://openui.com")]))
+        emptyBtn = Button("Noop", Action([]))
+        """
+        let session = OpenUILoomStreamSession(minCompileIntervalMs: 0)
+        _ = session.push(src + "\n")
+        let compiled = try XCTUnwrap(session.finish().compiled)
+        XCTAssertNil(compiled.actionPlans["plan_btn_emptyBtn"])
+        XCTAssertFalse(compiled.loomSource.contains("\"to_assistant\""))
+
+        let bad = session.executeActionPlan(id: "plan_btn_badBtn")
+        XCTAssertEqual(bad.actions.count, 2)
+        XCTAssertFalse(bad.actions.contains { if case .openURL = $0 { return true }; return false })
+        XCTAssertEqual(
+            bad.actions.last,
+            .custom(name: "blocked_url", payload: ["url": "javascript:alert(1)", "reason": "disallowed_scheme"])
+        )
+
+        let good = session.executeActionPlan(id: "plan_btn_goodBtn")
+        XCTAssertEqual(good.actions.last, .openURL(url: "https://openui.com"))
     }
 
     func testSandboxEnforcesComponentNodeLimit() {

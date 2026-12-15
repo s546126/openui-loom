@@ -1,4 +1,5 @@
 import Foundation
+import LoomCompiler
 import LoomCore
 import OpenUILang
 import OpenUILoomCore
@@ -351,6 +352,58 @@ final class ComponentCompilationTests: XCTestCase {
         }
     }
 
+    /// Date-only labels are calendar days. Loom formats chart X values in the host's `TimeZone.current`, so the
+    /// emitter must not anchor them at UTC midnight (which renders "Dec 8" as "Dec 7" west of Greenwich).
+    func testDateOnlyChartLabelsKeepTheirCalendarDayInEveryTimeZone() throws {
+        let src = """
+        root = Stack([chart1])
+        chart1 = LineChart("Daily", ["Dec 8", "Dec 9", "2026-12-10"], [
+          {id: "a", name: "A", color: "#2481cc", values: [1, 2, 3]}
+        ], false)
+        """
+        // End-to-end in the host time zone (the zone Loom's chart axis formatter uses).
+        let result = try compiler.compile(src)
+        XCTAssertTrue(result.openUIErrors.isEmpty)
+        let dataSlot = try XCTUnwrap(result.modelOwnedSlotNames.first(where: { $0.hasSuffix("_data") }))
+        let stateSlot = try XCTUnwrap(result.document.state.first(where: { $0.name == dataSlot }))
+        guard case let .record(dataRecord) = stateSlot.initial else {
+            return XCTFail("Expected chart data record, got \(stateSlot.initial)")
+        }
+        let chartData = ChartData.parse(x: dataRecord["x"] ?? .null, series: dataRecord["series"] ?? .null)
+        XCTAssertFalse(chartData.isSyntheticX, "Date labels must map to real timestamps")
+        XCTAssertEqual(chartData.x.count, 3)
+        var hostCalendar = Calendar(identifier: .gregorian)
+        hostCalendar.timeZone = .current
+        for (x, expectedDay) in zip(chartData.x, [8, 9, 10]) {
+            let parts = hostCalendar.dateComponents([.year, .month, .day], from: Date(timeIntervalSince1970: x))
+            XCTAssertEqual([parts.year, parts.month, parts.day], [2026, 12, expectedDay], "Host zone \(TimeZone.current.identifier)")
+        }
+
+        // The anchor keeps the labelled day for every offset from UTC-12 to UTC+14 (DST included).
+        let dec8UTCMidnight = 1_796_688_000.0 // 2026-12-08T00:00:00Z
+        let zones = ["Etc/GMT+12", "Pacific/Pago_Pago", "America/Los_Angeles", "UTC", "Europe/Berlin",
+                     "Asia/Tokyo", "Pacific/Auckland", "Pacific/Kiritimati"]
+        for identifier in zones {
+            let zone = try XCTUnwrap(TimeZone(identifier: identifier))
+            var calendar = Calendar(identifier: .gregorian)
+            calendar.timeZone = zone
+            let anchored = LoomEmitter.calendarDayAnchor(utcMidnight: dec8UTCMidnight, in: zone)
+            let parts = calendar.dateComponents([.year, .month, .day, .hour], from: Date(timeIntervalSince1970: anchored))
+            XCTAssertEqual([parts.year, parts.month, parts.day, parts.hour], [2026, 12, 8, 12], identifier)
+        }
+
+        // Full RFC 3339 instants keep their exact time instead of being truncated to a day.
+        let instantSrc = """
+        root = Stack([chart1])
+        chart1 = LineChart("Instants", ["2026-12-08T15:30:00Z", "2026-12-08T16:30:00Z"], [
+          {id: "a", name: "A", color: "#2481cc", values: [1, 2]}
+        ], false)
+        """
+        let instantResult = try compiler.compile(instantSrc)
+        XCTAssertTrue(instantResult.loomSource.contains("1796743800"), "15:30Z must be preserved exactly")
+        XCTAssertTrue(instantResult.loomSource.contains("1796747400"), "16:30Z must be preserved exactly")
+    }
+
     func testAccordionItemAndTabItemCountTowardLimits() throws {
         let accordionSrc = """
         root = Stack([
@@ -409,6 +462,25 @@ final class ComponentCompilationTests: XCTestCase {
                 XCTFail("Expected nestingDepthExceeded for TabItem nesting, got \(error)")
                 return
             }
+        }
+    }
+
+    /// Upstream Loom accepts both `Rect()` and `Rectangle()` as the same rect primitive
+    /// (`LoomCore/Document.swift`). The emitter uses `Rect()`, but `Rectangle()` must never be treated as invalid.
+    func testRectAndRectangleAreBothValidLoomPrimitives() throws {
+        for primitive in ["Rect", "Rectangle"] {
+            let src = """
+            title "Shapes"
+
+            VStack(spacing: 4, alignment: .leading) {
+                \(primitive)().fill(.surface).frame(height: 8).cornerRadius(2)
+            }
+            """
+            let document = try LoomCompiler.compile(src, trust: .untrusted)
+            XCTAssertTrue(
+                document.nodes.contains { $0.kind == .rect },
+                "\(primitive)() must compile under .untrusted to a Loom rect node"
+            )
         }
     }
 

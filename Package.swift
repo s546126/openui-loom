@@ -46,7 +46,7 @@ let package = Package(
                 .product(name: "LoomCompiler", package: "Loom"),
             ],
             swiftSettings: [
-                .swiftLanguageMode(.v5),
+                .swiftLanguageMode(.v6),
             ]
         ),
         // macOS LoomUI rendering host wrapping LoomView (Core Animation + Metal + untrusted sandbox)
@@ -60,7 +60,7 @@ let package = Package(
                 .product(name: "LoomUI", package: "Loom"),
             ],
             swiftSettings: [
-                .swiftLanguageMode(.v5),
+                .swiftLanguageMode(.v6),
             ]
         ),
         // CLI compiler, streaming benchmark, and loomc check/test/shot exporter
@@ -72,7 +72,7 @@ let package = Package(
                 .product(name: "LoomCompiler", package: "Loom"),
             ],
             swiftSettings: [
-                .swiftLanguageMode(.v5),
+                .swiftLanguageMode(.v6),
             ]
         ),
         // macOS native demo app with offline 3-scenario streaming playback & live OpenAI-compatible mode
@@ -85,7 +85,7 @@ let package = Package(
                 .product(name: "LoomUI", package: "Loom"),
             ],
             swiftSettings: [
-                .swiftLanguageMode(.v5),
+                .swiftLanguageMode(.v6),
             ]
         ),
         // Comprehensive unit test suite
@@ -98,7 +98,7 @@ let package = Package(
                 .product(name: "LoomCompiler", package: "Loom"),
             ],
             swiftSettings: [
-                .swiftLanguageMode(.v5),
+                .swiftLanguageMode(.v6),
             ]
         ),
         // macOS-only UI & integration test suite (focus, charts, SSE streaming)
@@ -113,7 +113,7 @@ let package = Package(
                 .product(name: "LoomUI", package: "Loom"),
             ],
             swiftSettings: [
-                .swiftLanguageMode(.v5),
+                .swiftLanguageMode(.v6),
             ]
         ),
     ]
